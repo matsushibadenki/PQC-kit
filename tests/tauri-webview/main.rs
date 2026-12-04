@@ -1,11 +1,14 @@
+mod approval;
 mod pending;
 
-use pending::PendingOpen;
+use approval::ApprovalCase;
+
+use pending::{PendingCall, TrackedReply};
 use std::sync::{Arc, atomic::Ordering};
 use tauri::{
     AppHandle, Manager, ResourceId, RunEvent, State, Webview, WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_pqc_kit::{Document, Recipient, RecipientKeyring, Signer, attach};
+use tauri_plugin_pqc_kit::{Document, Operation, Recipient, RecipientKeyring, Signer, attach};
 use tokio::sync::watch;
 
 macro_rules! fixture {
@@ -23,9 +26,18 @@ enum PeerStage {
 }
 
 struct Panels {
+    approval: Option<Arc<ApprovalCase>>,
+    expect_invalid_envelope: bool,
     plaintext: Arc<Document>,
     owner_id: watch::Sender<Option<ResourceId>>,
     peer_stage: watch::Sender<PeerStage>,
+}
+
+#[tauri::command]
+fn damaged_envelope(webview: Webview) -> ResourceId {
+    let mut bytes = fixture!("envelope.bin").to_vec();
+    *bytes.last_mut().expect("fixture authentication tag") ^= 1;
+    attach(&webview, Arc::new(Document::new(bytes)))
 }
 
 #[tauri::command]
@@ -121,20 +133,70 @@ async fn peer_handles(
 #[tauri::command]
 fn arm_pending(
     webview: Webview,
-    probe: State<'_, Arc<PendingOpen>>,
+    envelope: ResourceId,
+    probe: State<'_, Arc<PendingCall>>,
     panels: State<'_, Panels>,
-) -> Result<(), String> {
+) -> Result<(ResourceId, bool), String> {
     if webview.label() != "peer" || !matches!(*panels.peer_stage.borrow(), PeerStage::Original) {
         return Err("expected original peer".into());
     }
+    let input = if let Some(case) = &panels.approval {
+        case.attach(&webview)
+    } else if panels.expect_invalid_envelope {
+        damaged_envelope(webview)
+    } else {
+        envelope
+    };
     probe.armed.store(true, Ordering::SeqCst);
+    Ok((
+        input,
+        panels
+            .approval
+            .as_ref()
+            .is_some_and(|c| c.operation == Operation::Sign),
+    ))
+}
+
+#[tauri::command]
+fn replacement_input(
+    webview: Webview,
+    panels: State<'_, Panels>,
+) -> Result<Option<(ResourceId, bool)>, String> {
+    if webview.label() != "peer" || !matches!(*panels.peer_stage.borrow(), PeerStage::Destroyed(_))
+    {
+        return Err("expected replacement peer".into());
+    }
+    Ok(panels
+        .approval
+        .as_ref()
+        .map(|case| (case.attach(&webview), case.operation == Operation::Sign)))
+}
+
+#[tauri::command]
+async fn approve_retry(
+    webview: Webview,
+    panels: State<'_, Panels>,
+    id: ResourceId,
+) -> Result<(), String> {
+    if webview.label() != "peer" || !matches!(*panels.peer_stage.borrow(), PeerStage::Destroyed(_))
+    {
+        return Err("expected replacement peer".into());
+    }
+    panels
+        .approval
+        .as_ref()
+        .ok_or("expected approval case")?
+        .next(id)
+        .await?
+        .respond(true);
     Ok(())
 }
 
 #[tauri::command]
 async fn resume_pending(
+    replacement_id: Option<ResourceId>,
     webview: Webview,
-    probe: State<'_, Arc<PendingOpen>>,
+    probe: State<'_, Arc<PendingCall>>,
     panels: State<'_, Panels>,
 ) -> Result<[u32; 2], String> {
     if webview.label() != "peer" || !matches!(*panels.peer_stage.borrow(), PeerStage::Destroyed(_))
@@ -143,7 +205,18 @@ async fn resume_pending(
     }
     let callbacks = *probe.callbacks.get().ok_or("old callbacks missing")?;
     let mut completed = probe.completed.subscribe();
-    probe.resume.wait();
+    eprintln!("Replacement observer ready; resuming original request");
+    let replacement = if let Some(case) = &panels.approval {
+        // Both invocations are now awaiting decisions for the very same Rust document.
+        let request = case
+            .next(replacement_id.ok_or("missing replacement handle")?)
+            .await?;
+        case.approve_original()?;
+        Some(request)
+    } else {
+        tokio::task::block_in_place(|| probe.resume.wait());
+        None
+    };
     let result = completed
         .wait_for(Option::is_some)
         .await
@@ -161,19 +234,27 @@ async fn resume_pending(
     if rx.recv().await.as_deref() != Some("true") {
         return Err("replacement WebView did not acknowledge the JS round trip".into());
     }
-    if tauri_plugin_pqc_kit::document(&webview, result).is_ok() {
-        return Err("late result was attached to the replacement WebView".into());
+    match (replacement, panels.expect_invalid_envelope, result) {
+        (Some(request), _, TrackedReply::ApprovalExpired) => request.respond(false),
+        (None, true, TrackedReply::InvalidEnvelope) => {}
+        (None, false, TrackedReply::Document(id)) => {
+            if tauri_plugin_pqc_kit::document(&webview, id).is_ok() {
+                return Err("late result was attached to the replacement WebView".into());
+            }
+        }
+        _ => return Err(format!("unexpected original command outcome: {result:?}")),
     }
     Ok(callbacks)
 }
 
 #[tauri::command]
 async fn ready_to_close(
+    input: ResourceId,
     webview: Webview,
     panels: State<'_, Panels>,
     handles: [ResourceId; 2],
     callbacks: [u32; 2],
-    probe: State<'_, Arc<PendingOpen>>,
+    probe: State<'_, Arc<PendingCall>>,
 ) -> Result<(), String> {
     if webview.label() != "peer" || !matches!(*panels.peer_stage.borrow(), PeerStage::Original) {
         return Err("expected original peer".into());
@@ -182,7 +263,12 @@ async fn ready_to_close(
         .callbacks
         .set(callbacks)
         .map_err(|_| "duplicate old request")?;
-    probe.polled.notified().await;
+    if let Some(case) = &panels.approval {
+        case.hold_original(input).await?;
+    } else {
+        probe.polled.notified().await;
+    }
+    eprintln!("Original request in flight; closing peer");
     panels
         .peer_stage
         .send_replace(PeerStage::ReadyToClose(handles));
@@ -219,28 +305,53 @@ fn main() {
         .build()
         .unwrap();
     tauri::async_runtime::set(runtime.handle().clone());
+    let scenario = std::env::args().nth(1).unwrap_or_else(|| "success".into());
+    let approval = match scenario.as_str() {
+        "approval-sign" => Some(Arc::new(ApprovalCase::new(
+            Operation::Sign,
+            fixture!("plaintext.bin"),
+        ))),
+        "approval-open" => Some(Arc::new(ApprovalCase::new(
+            Operation::Open,
+            fixture!("envelope.bin"),
+        ))),
+        "success" | "authentication-error" => None,
+        other => panic!("unknown WebView test case: {other}"),
+    };
+    let ring = RecipientKeyring::new(
+        Recipient::generate().expect("recipient"),
+        [Recipient::from_seed(fixture!("recipient.seed")).expect("fixture recipient")],
+    );
+    let signer = Signer::generate().expect("signer");
+    let plugin = if let Some(case) = approval.clone() {
+        tauri_plugin_pqc_kit::init_with_approval(ring, signer, move |request| case.prompt(request))
+    } else {
+        tauri_plugin_pqc_kit::init_with_keyring(ring, signer)
+    };
     tauri::Builder::default()
-        .manage(PendingOpen::install())
+        .manage(PendingCall::install(
+            approval.as_ref().map_or(Operation::Open, |c| c.operation),
+            approval.is_none(),
+        ))
         .manage(Panels {
+            approval,
+            expect_invalid_envelope: scenario == "authentication-error",
             plaintext: Arc::new(Document::new(fixture!("plaintext.bin").to_vec())),
             owner_id: watch::channel(None).0,
             peer_stage: watch::channel(PeerStage::Original).0,
         })
-        .plugin(tauri_plugin_pqc_kit::init_with_keyring(
-            RecipientKeyring::new(
-                Recipient::generate().expect("recipient"),
-                [Recipient::from_seed(fixture!("recipient.seed")).expect("fixture recipient")],
-            ),
-            Signer::generate().expect("signer"),
-        ))
+        .plugin(plugin)
         .invoke_handler(tauri::generate_handler![
             sample_document,
+            damaged_envelope,
             close_peer,
             reopen_peer,
             peer_handles,
             ready_to_close,
             arm_pending,
             resume_pending,
+            replacement_input,
+            approve_retry,
             finish
         ])
         .build(tauri::generate_context!())

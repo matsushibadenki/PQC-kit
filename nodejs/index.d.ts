@@ -7,11 +7,13 @@ export class Recipient {
   readonly publicKey: Buffer;
   exportSeed(): Buffer;
   open(envelope: Buffer): Buffer;
+  openAsync(envelope: Buffer): Promise<Buffer>;
 }
 export class RecipientKeyring {
   constructor(current: Recipient, previous: Recipient[]);
   readonly publicKey: Buffer;
   open(envelope: Buffer): Buffer;
+  openAsync(envelope: Buffer): Promise<Buffer>;
 }
 export class Signer {
   private constructor();
@@ -20,6 +22,15 @@ export class Signer {
   readonly publicKey: Buffer;
   exportSeed(): Buffer;
   sign(message: Buffer): Buffer;
+  signAsync(message: Buffer): Promise<Buffer>;
 }
 export function seal(publicKey: Buffer, plaintext: Buffer): Buffer;
+export function sealAsync(publicKey: Buffer, plaintext: Buffer): Promise<Buffer>;
 export function verify(publicKey: Buffer, message: Buffer, signature: Buffer): boolean;
+export function verifyAsync(publicKey: Buffer, message: Buffer, signature: Buffer): Promise<boolean>;
+export function signerKeyId(publicKey: Buffer): Buffer;
+export class VerifierKeyring {
+  constructor(publicKeys: Buffer[]);
+  verify(keyId: Buffer, message: Buffer, signature: Buffer): boolean;
+  verifyAsync(keyId: Buffer, message: Buffer, signature: Buffer): Promise<boolean>;
+}

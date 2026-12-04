@@ -57,6 +57,8 @@ accept              = Ed25519.verify(signed bytes) AND ML-DSA-65.verify(signed b
 
 **简体中文** — 每次加密都重新封装密钥并生成 nonce。解密会先验证标头和密文，再返回明文。签名将两个公钥与消息的确切字节绑定。遇到未知版本或方案即拒绝处理。请通过经过身份验证的渠道分发公钥。任何人都可以加密，合法消息也可以被重放。需要验证发送方或防止重放时，应用应验证签名，并检查已签名内容中的标识符或时间。导出的种子应存入平台的安全密钥存储。密文和签名的封装格式由本项目定义，尚待独立审查。
 
+[Authenticated document delivery · 送信者認証付き文書配信 · 发送方认证文档投递](AUTHENTICATED-MESSAGES.md)
+
 ## Profile 1 review material · プロファイル1のレビュー資料 · 配置方案 1 审查资料
 
 | Area | English | 日本語 | 简体中文 |

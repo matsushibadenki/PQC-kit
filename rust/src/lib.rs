@@ -1,8 +1,10 @@
 //! PQC Kit profile 1. Public keys, envelopes and detached signatures are portable byte strings.
+pub mod authenticated_message;
+pub mod device_auth;
 mod envelope;
 mod signature;
 pub use envelope::{Recipient, RecipientKeyring, seal};
-pub use signature::{Signer, verify};
+pub use signature::{Signer, VerifierKeyring, signer_key_id, verify};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

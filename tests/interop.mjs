@@ -16,7 +16,8 @@ try {
   const message = Buffer.from([0, 255, ...Buffer.from('PQC · 鍵 · 密钥')]);
   for (const [name, bytes] of Object.entries({
     'message': message, 'recipient.seed': recipient.exportSeed(), 'reply.recipient.pub': replyRecipient.publicKey,
-    'node.signer.seed': signer.exportSeed(), 'node.pub': signer.publicKey, 'node.signature': signer.sign(message),
+    'node.signer.seed': signer.exportSeed(), 'node.pub': signer.publicKey, 'node.id': kit.signerKeyId(signer.publicKey),
+    'node.signature': signer.sign(message),
     'node.envelope': kit.seal(recipient.publicKey, message)
   })) writeFileSync(join(dir, name), bytes, { mode: 0o600 });
   execFileSync('swift', ['test', '--package-path', 'swift'], {
@@ -29,6 +30,7 @@ try {
   assert.deepEqual(replyRecipient.open(read('swift.envelope')), expectedReply);
   assert.notDeepEqual(publicKey, signer.publicKey, 'Swift must use its own signing key');
   assert.ok(kit.verify(publicKey, expectedReply, signature));
+  assert.ok(new kit.VerifierKeyring([publicKey]).verify(read('swift.id'), expectedReply, signature));
   assert.equal(kit.verify(publicKey, message, signature), false);
   assert.deepEqual(kit.Signer.fromSeed(read('swift.signer.seed')).publicKey, publicKey);
   console.log('Swift ↔ Node.js/Rust: encryption and signatures passed in both directions.');

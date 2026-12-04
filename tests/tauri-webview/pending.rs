@@ -1,6 +1,6 @@
 // Test-only instrumentation for the locked Tauri IPC implementation. Observe one
-// real plugin open, pause its async task after its first poll, then observe the
-// matching transport responder returning. Other commands continue normally.
+// real plugin command and its matching transport responder. In the decryption
+// cases we also pause the async task after its first poll.
 use std::{
     fmt,
     sync::{
@@ -9,6 +9,7 @@ use std::{
     },
 };
 use tauri::ResourceId;
+use tauri_plugin_pqc_kit::Operation;
 use tokio::sync::{Notify, watch};
 use tracing::{
     field::{Field, Visit},
@@ -19,17 +20,28 @@ use tracing_subscriber::{
     layer::{Context, SubscriberExt},
 };
 
-pub struct PendingOpen {
+#[derive(Clone, Copy, Debug)]
+pub enum TrackedReply {
+    Document(ResourceId),
+    InvalidEnvelope,
+    ApprovalExpired,
+}
+
+pub struct PendingCall {
+    operation: Operation,
+    pause_after_poll: bool,
     pub armed: AtomicBool,
     pub polled: Notify,
     pub resume: Barrier,
     pub callbacks: OnceLock<[u32; 2]>,
-    pub completed: watch::Sender<Option<Result<ResourceId, String>>>,
+    pub completed: watch::Sender<Option<Result<TrackedReply, String>>>,
 }
 
-impl PendingOpen {
-    pub fn install() -> Arc<Self> {
+impl PendingCall {
+    pub fn install(operation: Operation, pause_after_poll: bool) -> Arc<Self> {
         let probe = Arc::new(Self {
+            operation,
+            pause_after_poll,
             armed: false.into(),
             polled: Notify::new(),
             resume: Barrier::new(2),
@@ -42,22 +54,44 @@ impl PendingOpen {
     }
 }
 
-struct Observe(Arc<PendingOpen>);
+struct Observe(Arc<PendingCall>);
 struct Request;
 struct Pause(AtomicBool);
 #[derive(Default)]
-struct Reply(Option<ResourceId>);
+struct Reply(Option<TrackedReply>);
 
 #[derive(Default)]
 struct Fields {
-    open: bool,
-    result: Option<ResourceId>,
+    operation: Option<Operation>,
+    result: Option<TrackedReply>,
 }
 impl Visit for Fields {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
-            "cmd" => self.open = value == "plugin:pqc-kit|open",
-            "response" => self.result = value.parse().ok(),
+            "cmd" => {
+                self.operation = match value {
+                    "plugin:pqc-kit|open" => Some(Operation::Open),
+                    "plugin:pqc-kit|sign" => Some(Operation::Sign),
+                    _ => None,
+                }
+            }
+            // Tauri's fetch responder records rejections as "error"; the
+            // postMessage responder records the same InvokeError as "response".
+            "response" | "error" => {
+                let rejection =
+                    tauri::ipc::InvokeError::from("invalid or unauthenticated envelope");
+                self.result = if value == format!("{rejection:?}") {
+                    Some(TrackedReply::InvalidEnvelope)
+                } else if value
+                    == format!("{:?}", tauri::ipc::InvokeError::from("approval expired"))
+                {
+                    Some(TrackedReply::ApprovalExpired)
+                } else if field.name() == "response" {
+                    value.parse().ok().map(TrackedReply::Document)
+                } else {
+                    None
+                };
+            }
             _ => {}
         }
     }
@@ -71,8 +105,8 @@ impl Layer<Registry> for Observe {
             "ipc::request::handle" if self.0.armed.load(SeqCst) => {
                 let mut fields = Fields::default();
                 attrs.record(&mut fields);
-                if fields.open && self.0.armed.swap(false, SeqCst) {
-                    eprintln!("Tracking the original peer’s open request");
+                if fields.operation == Some(self.0.operation) && self.0.armed.swap(false, SeqCst) {
+                    eprintln!("Tracking the original peer’s document request");
                     span.extensions_mut().insert(Request);
                     // The async command span is created under the transport request;
                     // the responder uses the handle span as its explicit parent.
@@ -83,10 +117,11 @@ impl Layer<Registry> for Observe {
                 }
             }
             "ipc::request::run"
-                if attrs
-                    .metadata()
-                    .target()
-                    .starts_with("tauri_plugin_pqc_kit")
+                if self.0.pause_after_poll
+                    && attrs
+                        .metadata()
+                        .target()
+                        .starts_with("tauri_plugin_pqc_kit")
                     && span
                         .scope()
                         .skip(1)
@@ -124,8 +159,12 @@ impl Layer<Registry> for Observe {
                 .is_some_and(|p| p.0.swap(false, SeqCst));
             if pause {
                 eprintln!("Original peer open polled; holding its reply");
-                self.0.polled.notify_one();
-                self.0.resume.wait();
+                // Hand off Tokio's worker queue before waking the command that
+                // closes the panel; that command may already be queued locally.
+                tokio::task::block_in_place(|| {
+                    self.0.polled.notify_one();
+                    self.0.resume.wait();
+                });
             }
         }
     }
@@ -134,10 +173,10 @@ impl Layer<Registry> for Observe {
         if let Some(span) = ctx.span(&id)
             && let Some(reply) = span.extensions().get::<Reply>()
         {
-            let result = reply
-                .0
-                .ok_or_else(|| "old open did not return a document handle".to_owned());
-            eprintln!("Original peer IPC responder returned");
+            let result = reply.0.ok_or_else(|| {
+                "unrecognized or missing response from the original command".to_owned()
+            });
+            eprintln!("Original peer IPC responder returned: {result:?}");
             self.0.completed.send_replace(Some(result));
         }
     }

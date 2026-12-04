@@ -1,13 +1,15 @@
-use pqc_kit::{Recipient, Signer, seal, verify};
+use pqc_kit::{
+    Error, Recipient, RecipientKeyring, Signer, VerifierKeyring, seal, signer_key_id, verify,
+};
+
+macro_rules! fixture {
+    ($name:literal) => {
+        include_bytes!(concat!("../swift/Tests/PQCKitTests/Profile1/", $name))
+    };
+}
 
 #[test]
 fn frozen_profile_survives_recipient_rotation() {
-    use pqc_kit::{Error, RecipientKeyring};
-    macro_rules! fixture {
-        ($name:literal) => {
-            include_bytes!(concat!("../swift/Tests/PQCKitTests/Profile1/", $name))
-        };
-    }
     let old = Recipient::from_seed(fixture!("recipient.seed")).unwrap();
     let signer = Signer::from_seed(fixture!("signer.seed")).unwrap();
     let envelope = fixture!("envelope.bin");
@@ -41,4 +43,36 @@ fn frozen_profile_survives_recipient_rotation() {
     relabeled[6..38].copy_from_slice(&current_envelope[6..38]);
     assert_eq!(ring.open(&relabeled), Err(Error::InvalidEnvelope));
     assert_eq!(ring.open(&envelope[..38]), Err(Error::InvalidEnvelope));
+}
+
+#[test]
+fn frozen_signature_survives_only_while_its_key_is_trusted() {
+    let old = fixture!("signer.pub").as_slice();
+    let message = fixture!("envelope.bin");
+    let signature = fixture!("signature.bin");
+    let current = Signer::generate().unwrap();
+    let key = current.public_key();
+    let id = signer_key_id(old).unwrap();
+    assert_eq!(
+        hex::encode(id),
+        "8cd10c2cc5ca933652c2d40496887e0f5d58901a65b0cdbaf2f73663488f1284"
+    );
+    let ring = VerifierKeyring::new([key.as_slice(), old, old]).unwrap();
+    let current_id = signer_key_id(&key).unwrap();
+    assert!(ring.verify(&current_id, message, &current.sign(message).unwrap()));
+    assert!(ring.verify(&id, message, signature));
+    for wrong in [&current_id[..], &id[..8], &[0; 32]] {
+        assert!(!ring.verify(wrong, message, signature));
+    }
+    assert!(!ring.verify(&id, b"changed", signature));
+    assert!(
+        !VerifierKeyring::new([&key])
+            .unwrap()
+            .verify(&id, message, signature)
+    );
+    assert_eq!(signer_key_id(&old[..32]), Err(Error::InvalidKey));
+    assert!(matches!(
+        VerifierKeyring::new([old, &old[..32]]),
+        Err(Error::InvalidKey)
+    ));
 }

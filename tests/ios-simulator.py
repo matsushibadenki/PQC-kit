@@ -13,6 +13,8 @@ REQUIRED_CASES = {
     "FrozenProfileTests/testFrozenProfileAndRecipientRotation()",
     "ProfileTests/testEncryption()",
     "ProfileTests/testSignatures()",
+    "SeedKeychainTests/testProtectionOnInsertAndWriteErrors()",
+    "SeedKeychainTests/testRestoreDistinguishesCancellationUnavailableAndInvalidSeed()",
     "XWingVectorTests/testXWingAppendixC()",
 }
 
@@ -35,7 +37,7 @@ def destinations(devices):
     return [(version, iphones[version]) for version in sorted({min(iphones), max(iphones)})]
 
 
-def check_result(report, udid, version):
+def check_result(report, udid, version, required_cases):
     devices = report["devices"]
     if len(devices) != 1 or devices[0]["platform"] != "iOS Simulator" or devices[0]["deviceId"] != udid:
         raise ValueError("The test result does not identify the selected iOS simulator")
@@ -50,27 +52,32 @@ def check_result(report, udid, version):
         nodes.extend(node.get("children", []))
         if node["nodeType"] == "Test Case" and node["result"] == "Passed":
             passed.add(node["nodeIdentifier"])
-    missing = REQUIRED_CASES - passed
+    missing = required_cases - passed
     if missing:
         raise ValueError("Required tests did not pass: " + ", ".join(sorted(missing)))
-    print(f"iOS {os_version} · {devices[0]['modelName']} · {len(passed)} tests passed", flush=True)
+    print(f"iOS {os_version} · {devices[0]['modelName']} · passed {len(passed)}", flush=True)
 
 
 def test_destination(parts, device, build, results):
     version = ".".join(map(str, parts))
-    bundle = results / f"iOS-{version}.xcresult"
     print(f"Testing iOS {version} on {device['name']} ({device['udid']})", flush=True)
-    subprocess.run([
-        "xcodebuild", "test", "-scheme", "PQCKit",
-        "-destination", f"platform=iOS Simulator,id={device['udid']}",
-        "-parallel-testing-enabled", "NO", "-derivedDataPath", str(build),
-        "-skip-testing:PQCKitTests/ProfileTests/testNodeExchange",
-        "-resultBundlePath", str(bundle),
-    ], cwd=SWIFT_PACKAGE, check=True)
-    report = subprocess.check_output([
-        "xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(bundle),
-    ])
-    check_result(json.loads(report), device["udid"], version)
+    suites = [
+        ("PQCKit-Package", ["-skip-testing:PQCKitTests/ProfileTests/testNodeExchange"], REQUIRED_CASES),
+        ("KeychainHost", ["-project", str(SWIFT_PACKAGE.parent / "tests/ios-keychain/KeychainHost.xcodeproj")],
+         {"KeychainRoundTripTests/testKeychainRoundTrip()"}),
+    ]
+    for scheme, options, required in suites:
+        bundle = results / f"iOS-{version}-{scheme}.xcresult"
+        subprocess.run([
+            "xcodebuild", "test", "-scheme", scheme, *options,
+            "-destination", f"platform=iOS Simulator,id={device['udid']}",
+            "-parallel-testing-enabled", "NO", "-derivedDataPath", str(build / scheme),
+            "-resultBundlePath", str(bundle),
+        ], cwd=SWIFT_PACKAGE, check=True)
+        report = subprocess.check_output([
+            "xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(bundle),
+        ])
+        check_result(json.loads(report), device["udid"], version, required)
 
 
 def main():

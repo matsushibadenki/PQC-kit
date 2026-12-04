@@ -10,5 +10,6 @@ crate-type = ["cdylib"]
 pqc-kit = { path = "../rust" }
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
+zeroize = "1.9"
 [build-dependencies]
 napi-build = "2"

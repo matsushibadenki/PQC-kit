@@ -1,0 +1,435 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		06A0C6256B85AFF19E60974F /* Host.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFF60C05EACCEE2CB906307D /* Host.swift */; };
+		345BF9699C8F73651552BAA9 /* PQCKitKeychain in Frameworks */ = {isa = PBXBuildFile; productRef = 857184ECF94986A8157E15B0 /* PQCKitKeychain */; };
+		3984B0D9995BD12B87AAC6A6 /* PQCKit in Frameworks */ = {isa = PBXBuildFile; productRef = 778734D623C4429DCA0623B6 /* PQCKit */; };
+		8A14A4CF577E1BD2D7AFC059 /* KeychainRoundTripTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 198E7CD18B8BF83FCA01126F /* KeychainRoundTripTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		232040694181495937C9F319 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F45E07CE44D98B7632176D66 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A8E9F9390CC9B1AA7E12A1EE;
+			remoteInfo = KeychainHost;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		198E7CD18B8BF83FCA01126F /* KeychainRoundTripTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainRoundTripTests.swift; sourceTree = "<group>"; };
+		686E0886891AF2A776D5443B /* KeychainHostTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KeychainHostTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		732277409B6D2399A6FBB538 /* swift */ = {isa = PBXFileReference; lastKnownFileType = folder; name = swift; path = ../../swift; sourceTree = SOURCE_ROOT; };
+		A5E5E96A1F7F806A4A212546 /* Host.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Host.entitlements; sourceTree = "<group>"; };
+		DFF60C05EACCEE2CB906307D /* Host.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Host.swift; sourceTree = "<group>"; };
+		F6C8873B4BED95A135CA301C /* KeychainHost.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KeychainHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CBCF0A1D2C625C088FFFFA8F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3984B0D9995BD12B87AAC6A6 /* PQCKit in Frameworks */,
+				345BF9699C8F73651552BAA9 /* PQCKitKeychain in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3333C38E871BFB05EC22B41F /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				732277409B6D2399A6FBB538 /* swift */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		423D144730031C34C9A67FB4 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F6C8873B4BED95A135CA301C /* KeychainHost.app */,
+				686E0886891AF2A776D5443B /* KeychainHostTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7447D4DE908A7DB947C22DDD /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				198E7CD18B8BF83FCA01126F /* KeychainRoundTripTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		B1EAB63C06AF11E1BF316924 /* Host */ = {
+			isa = PBXGroup;
+			children = (
+				A5E5E96A1F7F806A4A212546 /* Host.entitlements */,
+				DFF60C05EACCEE2CB906307D /* Host.swift */,
+			);
+			path = Host;
+			sourceTree = "<group>";
+		};
+		DAD99EAC05FCFBB8D342EF3D = {
+			isa = PBXGroup;
+			children = (
+				B1EAB63C06AF11E1BF316924 /* Host */,
+				3333C38E871BFB05EC22B41F /* Packages */,
+				7447D4DE908A7DB947C22DDD /* Tests */,
+				423D144730031C34C9A67FB4 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		460C94AA8C3CF6162909DCD1 /* KeychainHostTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A21398893AEFAE783CC504B /* Build configuration list for PBXNativeTarget "KeychainHostTests" */;
+			buildPhases = (
+				D8A3AF16C3BD7F780631E718 /* Sources */,
+				CBCF0A1D2C625C088FFFFA8F /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F4FB4552FDA22A608D63C5B5 /* PBXTargetDependency */,
+			);
+			name = KeychainHostTests;
+			packageProductDependencies = (
+				778734D623C4429DCA0623B6 /* PQCKit */,
+				857184ECF94986A8157E15B0 /* PQCKitKeychain */,
+			);
+			productName = KeychainHostTests;
+			productReference = 686E0886891AF2A776D5443B /* KeychainHostTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A8E9F9390CC9B1AA7E12A1EE /* KeychainHost */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 74F499610439E9EC5FDB89DA /* Build configuration list for PBXNativeTarget "KeychainHost" */;
+			buildPhases = (
+				1B81587DA5730240173803C6 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KeychainHost;
+			packageProductDependencies = (
+			);
+			productName = KeychainHost;
+			productReference = F6C8873B4BED95A135CA301C /* KeychainHost.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F45E07CE44D98B7632176D66 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 53C9CD2B0748B16A160D4EEC /* Build configuration list for PBXProject "KeychainHost" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = DAD99EAC05FCFBB8D342EF3D;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				34A75148F4521F94EED40115 /* XCLocalSwiftPackageReference "../../swift" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 423D144730031C34C9A67FB4 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A8E9F9390CC9B1AA7E12A1EE /* KeychainHost */,
+				460C94AA8C3CF6162909DCD1 /* KeychainHostTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1B81587DA5730240173803C6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				06A0C6256B85AFF19E60974F /* Host.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D8A3AF16C3BD7F780631E718 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8A14A4CF577E1BD2D7AFC059 /* KeychainRoundTripTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		F4FB4552FDA22A608D63C5B5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A8E9F9390CC9B1AA7E12A1EE /* KeychainHost */;
+			targetProxy = 232040694181495937C9F319 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		3CECD95EEEE8A0D756633966 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Host/Host.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.pqckit.keychaintests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B77A0F5D0C46EAA1E449ED6F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.pqckit.KeychainHostTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KeychainHost.app/KeychainHost";
+			};
+			name = Release;
+		};
+		CEDD027396D2450F7D4DDF1F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		E28DFDA2A17E8DA989C77F76 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.pqckit.KeychainHostTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KeychainHost.app/KeychainHost";
+			};
+			name = Debug;
+		};
+		FD7C2FA3A5BA0E2514B52766 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Host/Host.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.pqckit.keychaintests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		FDDE306AB2FCABFE7E188852 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		53C9CD2B0748B16A160D4EEC /* Build configuration list for PBXProject "KeychainHost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CEDD027396D2450F7D4DDF1F /* Debug */,
+				FDDE306AB2FCABFE7E188852 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5A21398893AEFAE783CC504B /* Build configuration list for PBXNativeTarget "KeychainHostTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E28DFDA2A17E8DA989C77F76 /* Debug */,
+				B77A0F5D0C46EAA1E449ED6F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		74F499610439E9EC5FDB89DA /* Build configuration list for PBXNativeTarget "KeychainHost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FD7C2FA3A5BA0E2514B52766 /* Debug */,
+				3CECD95EEEE8A0D756633966 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		34A75148F4521F94EED40115 /* XCLocalSwiftPackageReference "../../swift" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../swift;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		778734D623C4429DCA0623B6 /* PQCKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PQCKit;
+		};
+		857184ECF94986A8157E15B0 /* PQCKitKeychain */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PQCKitKeychain;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F45E07CE44D98B7632176D66 /* Project object */;
+}

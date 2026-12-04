@@ -55,8 +55,8 @@ jobs:
           export PATH="$(brew --prefix openssl@3)/bin:$PATH"
           openssl version
           node tests/profile1-reference.mjs swift/Tests/PQCKitTests/XWing/test-vectors.json
-      - name: Test Rust X-Wing vectors and envelopes
-        run: cargo test --locked -p pqc-kit
+      - name: Test Rust vectors, envelopes and durable imports
+        run: cargo test --locked -p pqc-kit --features sqlite-inbox
       - name: Build the Node addon and test its public API
         run: |
           npm --prefix nodejs run build

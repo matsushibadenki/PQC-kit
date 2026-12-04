@@ -19,13 +19,13 @@ if (!host) throw new Error('Cargo did not report the WebView test executable');
 // A GUI can exit successfully before the guest sends its results. Only trust the
 // completion line from this invocation. A file also avoids waiting on browser
 // subprocesses that inherit the host's stdout pipe after its main process exits.
-const directory = mkdtempSync(join(tmpdir(), 'pqc-webview-'));
-try {
-  const log = join(directory, 'stdout.log');
+function runCase(directory, scenario) {
+  console.log(`Testing panel replacement (${scenario})`);
+  const log = join(directory, scenario + '.log');
   const fd = openSync(log, 'w');
   let result;
   try {
-    result = spawnSync(host.executable, [], {
+    result = spawnSync(host.executable, [scenario], {
       cwd, stdio: ['ignore', fd, 'inherit'], timeout: 90_000, killSignal: 'SIGKILL'
     });
   } finally {
@@ -38,6 +38,14 @@ try {
   if (!output.split(/\r?\n/).includes('PQC WebView checks passed')) {
     throw new Error('WebView exited before the guest confirmed its checks');
   }
+}
+
+const directory = mkdtempSync(join(tmpdir(), 'pqc-webview-'));
+try {
+  runCase(directory, 'success');
+  runCase(directory, 'authentication-error');
+  runCase(directory, 'approval-sign');
+  runCase(directory, 'approval-open');
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

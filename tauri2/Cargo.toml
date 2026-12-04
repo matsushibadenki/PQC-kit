@@ -8,6 +8,7 @@ links = "tauri-plugin-pqc-kit"
 tracing = ["tauri/tracing", "dep:tracing"]
 
 [dependencies]
+tokio = { version = "1", features = ["sync"] }
 tracing = { version = "0.1", default-features = false, optional = true }
 tauri = { version = "2", default-features = false }
 pqc-kit = { path = "../rust" }

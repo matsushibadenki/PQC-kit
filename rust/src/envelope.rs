@@ -11,6 +11,12 @@ const KEY_ID_END: usize = PREFIX.len() + 32;
 const KEM_END: usize = KEY_ID_END + x_wing::CIPHERTEXT_SIZE;
 const HEADER_LEN: usize = KEM_END + 12;
 
+pub(crate) fn recipient_key_id(public_key: &[u8]) -> [u8; 32] {
+    let mut id = [0; 32];
+    id.copy_from_slice(digest::digest(&digest::SHA256, public_key).as_ref());
+    id
+}
+
 #[derive(Clone)]
 pub struct Recipient {
     key: Arc<DecapsulationKey>,
@@ -43,13 +49,17 @@ impl RecipientKeyring {
     }
 
     pub fn open(&self, envelope: &[u8]) -> Result<Vec<u8>, Error> {
+        self.open_with_key_id(envelope).map(|(_, body)| body)
+    }
+
+    pub(crate) fn open_with_key_id(&self, envelope: &[u8]) -> Result<([u8; 32], Vec<u8>), Error> {
         let id = envelope_key_id(envelope)?;
         let key = if id == &self.current.id {
             &self.current
         } else {
             self.previous.get(id).ok_or(Error::InvalidEnvelope)?
         };
-        key.open_body(envelope)
+        Ok((key.id, key.open_body(envelope)?))
     }
 }
 
@@ -63,9 +73,7 @@ impl Recipient {
     pub fn from_seed(seed: &[u8]) -> Result<Self, Error> {
         let bytes: [u8; 32] = seed.try_into().map_err(|_| Error::InvalidKey)?;
         let key = Arc::new(DecapsulationKey::from(bytes));
-        let digest = digest::digest(&digest::SHA256, &key.encapsulation_key().to_bytes());
-        let mut id = [0; 32];
-        id.copy_from_slice(digest.as_ref());
+        let id = recipient_key_id(&key.encapsulation_key().to_bytes());
         Ok(Self { key, id })
     }
 
@@ -123,7 +131,7 @@ pub fn seal(public_key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
     let (encapsulation, mut secret) = recipient.encapsulate();
     let mut out = Vec::with_capacity(HEADER_LEN + plaintext.len() + 16);
     out.extend_from_slice(PREFIX);
-    out.extend_from_slice(digest::digest(&digest::SHA256, public_key).as_ref());
+    out.extend_from_slice(&recipient_key_id(public_key));
     out.extend_from_slice(&encapsulation);
     out.extend_from_slice(&nonce);
     let key = content_key(&mut secret, &out)?;

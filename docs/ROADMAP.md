@@ -20,8 +20,8 @@
 | 🟢 [Done] | Implement release-candidate CI linking the commit, five archive digests, ten consumer checks and four platform suites | リリース候補CIに、コミット、5配布物のSHA-256、10件の導入テスト、4つの統合テストをまとめる機能を実装 | 实现候选版本 CI，关联提交、五个归档的 SHA-256、十项安装测试和四组平台集成测试 |
 | 🟢 [Done] | Verified all five document operations reject a foreign handle in two live WebViews on macOS (WKWebView) and Debian 12 (WebKitGTK 2.50.6). Releasing an explicitly shared handle preserves the owner's access | macOSのWKWebViewとDebian 12のWebKitGTK 2.50.6で各2画面を起動し、別画面のハンドルを使った5操作の拒否と、明示的に共有したハンドルの解放後も所有元が操作できることを確認 | 在 macOS 的 WKWebView 和 Debian 12 的 WebKitGTK 2.50.6 各开启两个视图，验证五种文档操作均拒绝另一视图的句柄，且释放显式共享的句柄后所有者仍可操作 |
 | 🟢 [Done] | Verified on macOS WKWebView and Debian 12 WebKitGTK 2.50.6 that recreating a panel with the same label invalidates its old plaintext and envelope handles while the surviving panel retains access | macOSのWKWebViewとDebian 12のWebKitGTK 2.50.6で、パネルを同じラベルで再作成すると平文・暗号文の旧ハンドルが失効し、開いたままのパネルは元のハンドルを引き続き使えることを確認 | 在 macOS WKWebView 和 Debian 12 WebKitGTK 2.50.6 上验证同标签重建面板后，旧明文和密文句柄均失效，始终打开的面板仍可使用原句柄 |
-| 🟢 [Done] | On macOS WKWebView, a successful in-flight decryption completed after same-label panel replacement. Its callbacks and result handle stayed out of the new view | macOSのWKWebViewで処理中の復号を同ラベルのパネル再作成後に完了させ、旧要求のコールバックと結果ハンドルが新しい画面に渡らないことを確認 | 在 macOS WKWebView 上让进行中的解密在同标签面板重建后完成，确认旧请求的回调和结果句柄均未进入新视图 |
-| 🟠 [Next] | Exercise the late error response from a failed decryption across panel replacement | 復号が失敗した場合も、旧要求のエラー応答が再作成した画面に届かないことを検証 | 验证解密失败时，旧请求迟到的错误应答也不会送达重建后的视图 |
+| 🟢 [Done] | On macOS WKWebView and Debian 12 WebKitGTK 2.50.6 (three runs each), a successful in-flight decryption completed after same-label panel replacement. Its callbacks and result handle stayed out of the new view | macOSのWKWebViewとDebian 12のWebKitGTK 2.50.6で各3回、処理中の復号を同ラベルのパネル再作成後に完了させ、旧要求のコールバックと結果ハンドルが新しい画面に渡らないことを確認 | 在 macOS WKWebView 和 Debian 12 WebKitGTK 2.50.6 上各验证三次，让进行中的解密在同标签面板重建后完成，确认旧请求的回调和结果句柄均未进入新视图 |
+| 🟢 [Done] | On macOS WKWebView and Debian 12 WebKitGTK 2.50.6 (three runs each), the replacement received its own decryption error and neither callback from the original panel’s failed decryption | macOSのWKWebViewとDebian 12のWebKitGTK 2.50.6で各3回、同じラベルで開き直した画面が自身の復号エラーを受け取り、認証に失敗した旧要求のコールバックは届かないことを確認 | 在 macOS WKWebView 和 Debian 12 WebKitGTK 2.50.6 上各验证三次，同标签重建的视图收到自身的解密错误，旧面板认证失败的请求未触发新视图中的任何回调 |
 | 🔴 [Later] | Allocate a new suite ID if a reviewed revision changes the wire format | レビュー済みの改訂で形式が変わる場合は新しい方式IDを割り当てる | 经审查的修订如改变线格式，则分配新的方案标识符 |
 | ⭕️ [Pending] | First hosted release-candidate record and first hosted runs of Windows x64 WebView2 CI, Linux WebView CI, iOS simulator CI, macOS interoperability CI, Windows x64 MSVC packaging and the full packaging matrix | 初回のリリース候補記録の生成、Windows x64 WebView2・Linux WebView・iOSシミュレータ・macOS互換性の各CI、Windows x64 MSVCビルド、全ターゲットのパッケージ検証をGitHub上で初回実行 | 在 GitHub 托管环境首次生成候选版本记录并运行 Windows x64 WebView2 测试、Linux WebView 测试、iOS 模拟器测试、macOS 互操作测试、Windows x64 MSVC 构建和完整打包矩阵 |
 | ⭕️ [Pending] | Independent protocol review before the stable release | 安定版に向けた第三者によるプロトコルレビュー | 稳定发布前进行独立协议审查 |
@@ -30,6 +30,33 @@
 Local validation · 検証環境 · 验证环境 — Apple Silicon, macOS 27.2.1, Swift 6.4.2, Xcode 27.2, Node.js 26.13.0, Rust 1.99.1. [Reproduce / 再実行 / 复现](USAGE.md#tests--テスト--测试)
 
 [X-Wing revision comparison · X-Wing改訂比較 · X-Wing 草案对比](XWING-REVISIONS.md)
+
+## Device and client authentication · デバイス・クライアント認証 · 设备与客户端认证
+
+| Status | English | 日本語 | 简体中文 |
+| --- | --- | --- | --- |
+| 🟢 [Done] | Select an enrolled signing key by its full SHA-256 ID with `VerifierKeyring`. Rust, Swift and Node.js verify Profile 1 signatures, and Tauri exposes the Rust API to its host. | `VerifierKeyring` で登録済みの署名鍵をSHA-256の完全なIDで選択。Rust・Swift・Node.jsでProfile 1署名を検証でき、TauriのRustホストでも利用可能。 | `VerifierKeyring` 按完整 SHA-256 标识选择已登记的签名公钥。Rust、Swift 和 Node.js 可验证配置方案 1 签名，Tauri 的 Rust 宿主可直接使用。 |
+| 🟢 [Done] | Rust device challenge–response prototype with wire vectors. Expired responses, wrong audiences and removed keys are rejected. Of 16 simultaneous submissions, exactly one succeeds. | Rustで登録済みデバイス認証を試作し、固定ベクターを公開。期限切れ・対象サービス違い・登録解除した鍵を拒否し、同じ応答の16件同時送信では1件のみ成功することを検証。 | Rust 已实现已登记设备的挑战应答原型并提供固定向量。验证了拒绝过期、受众不匹配和已移除的密钥，16 次并发提交同一应答仅成功一次。 |
+| 🟢 [Done] | Node.js async sign, verify, seal and open, including both keyrings. On macOS arm64 with Node 20, 22, 24 and 26, queued operations preserved their input bytes and the event loop advanced during concurrent signing. | Node.jsの署名・検証・暗号化・復号と両キーリングに非同期APIを実装。macOS arm64のNode 20・22・24・26で、呼び出し時の入力保持と並行署名中のイベントループの進行を確認。 | Node.js 已支持异步签名、验证、加密和解密，包括两种密钥环。在 macOS arm64 的 Node 20、22、24 和 26 上验证了输入快照，并确认并发签名期间事件循环仍可推进。 |
+| 🟢 [Done] | Optional Swift Keychain seed storage. On iOS 26.2 and 26.5 simulators, restored keys signed and decrypted, duplicate saves preserved the original, and missing or corrupted seeds returned distinct errors. Injected cancellation and authentication statuses were tested on macOS and both simulators. | Swiftに任意のKeychain製品を追加。iOS 26.2・26.5シミュレータで復元鍵による署名・復号、重複保存時の旧鍵保全、項目なしとシード破損の区別を確認。macOSと両シミュレータで取消・認証失敗の返却値を注入してエラー分類を検証。 | Swift 提供可选钥匙串模块。在 iOS 26.2 和 26.5 模拟器验证了恢复密钥后的签名和解密、重复保存保留原密钥，以及区分缺失和损坏的种子。macOS 和两个模拟器均通过了注入取消及认证失败状态的分类测试。 |
+| 🟢 [Done] | Optional per-request host approval for signing and decryption. On macOS WKWebView and Debian 12 WebKitGTK 2.50.6 (three runs each), a late approval expired after same-label panel replacement. The new panel needed its own decision for the same operation on the same document. | Tauriホストが署名・復号の要求ごとに承認可能。macOSのWKWebViewとDebian 12のWebKitGTK 2.50.6で各3回、同ラベルのパネル再作成後に旧要求への許可が失効し、同一文書・同一操作にも新しい承認が必要なことを確認。 | Tauri 宿主可逐次批准签名和解密。在 macOS WKWebView 与 Debian 12 WebKitGTK 2.50.6 各验证三次，同标签重建面板后，旧请求的批准失效，新面板对同一文档执行同一操作仍须单独获得批准。 |
+| 🟢 [Done] | Rust authenticated document delivery binds the body, recipient key, purpose and message ID. Tests reject redirection, wrong purpose and replay, with one acceptance in 16 concurrent deliveries. | Rustで本文・受信鍵ID・用途・メッセージIDを署名に結び付けた文書配信を試作。宛先変更・用途違い・再送を拒否し、16件同時の受信で1件だけ受理することを確認。 | Rust 文档投递原型将正文、接收密钥标识、用途及消息标识一并签名。已验证拒绝转投、用途不符及重放，16 次并发投递仅接收一次。 |
+| 🟢 [Done] | Rust SQLite inbox commits the receipt and document together. A fresh process rejected replays, eight competing processes imported one document, and a failed document write rolled back the receipt. | RustのSQLite受信箱で受理履歴と本文を同時にコミット。再起動後の再送拒否、8プロセス同時配送で1件だけ取り込み、本文保存失敗時の履歴ロールバックを確認。 | Rust SQLite 收件箱在同一事务中提交接收记录和正文。已验证重启后拒绝重放、八个进程并发投递仅导入一份文档，以及正文写入失败时回滚接收记录。 |
+| 🔴 [Later] | Extend durable imports to receivers on different hosts using a shared transactional database. | 複数ホストから同じトランザクション対応DBを利用する受信構成に拡張。 | 使用共享事务数据库支持分布在不同主机上的接收进程。 |
+| 🔴 [Later] | Measure peak memory for large signatures before choosing application limits or a separately reviewed prehash profile. | 大容量メッセージの署名・検証時のピークメモリを測定し、アプリの入力上限や別プロファイルでのプリハッシュ方式を判断。 | 测量大消息签名和验证时的内存峰值，再决定应用输入上限或另行审查的预哈希方案。 |
+| ⭕️ [Pending] | Verify the biometric prompt, actual user cancellation and invalidation after biometric re-enrollment on physical Apple devices. | Apple実機で生体認証画面、ユーザー操作による取消、生体情報の再登録後の失効を確認。 | 在 Apple 真机验证生物识别提示、用户实际取消及重新登记生物特征后的失效。 |
+
+[Authenticated document delivery · 送信者認証付き文書配信 · 发送方认证文档投递](AUTHENTICATED-MESSAGES.md)
+
+[Rust prototype and test vectors · Rust試作の使い方と固定ベクター · Rust 原型及测试向量](DEVICE-AUTH.md)
+
+Signed bearer tokens are deferred until a consumer defines issuer, audience, lifetime and revocation requirements.
+
+署名付きベアラートークンは、発行者・対象サービス・有効期間・失効要件が具体化した段階で設計します。
+
+待使用方明确签发者、受众、有效期和撤销需求后，再设计签名承载令牌。
+
+[Keyring usage · 検証鍵の使い方 · 验证密钥用法](USAGE.md#verifier-keyring)
 
 ## Node.js packages · 配布物の検証 · 归档验证
 

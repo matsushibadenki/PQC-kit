@@ -7,6 +7,7 @@ on:
       - '.gitattributes'
       - 'swift/**'
       - 'tests/ios-simulator.py'
+      - 'tests/ios-keychain/**'
   push:
     branches: [main]
     paths: *ios_paths

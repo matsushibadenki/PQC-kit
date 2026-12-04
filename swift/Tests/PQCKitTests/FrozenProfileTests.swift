@@ -15,6 +15,17 @@ final class FrozenProfileTests: XCTestCase {
         XCTAssertEqual(old.publicKey, try fixture("recipient.pub"))
         XCTAssertEqual(signer.publicKey, try fixture("signer.pub"))
         XCTAssertTrue(try verify(fixture("signature.bin"), for: envelope, publicKey: signer.publicKey))
+        let id = try signerKeyID(signer.publicKey)
+        XCTAssertEqual(id.map { String(format: "%02x", $0) }.joined(),
+                       "8cd10c2cc5ca933652c2d40496887e0f5d58901a65b0cdbaf2f73663488f1284")
+        let next = try Signer()
+        let keys = try VerifierKeyring(publicKeys: [next.publicKey, signer.publicKey])
+        let signature = try fixture("signature.bin")
+        XCTAssertTrue(keys.verify(signature, for: envelope, keyID: id))
+        XCTAssertFalse(try keys.verify(signature, for: envelope, keyID: signerKeyID(next.publicKey)))
+        XCTAssertFalse(keys.verify(signature, for: envelope, keyID: id.prefix(8)))
+        XCTAssertFalse(try VerifierKeyring(publicKeys: [next.publicKey]).verify(signature, for: envelope, keyID: id))
+        XCTAssertThrowsError(try VerifierKeyring(publicKeys: [id]))
         XCTAssertEqual(try old.open(envelope), message)
 
         let current = try Recipient()

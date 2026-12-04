@@ -31,7 +31,10 @@ function trackCall(start) {
   return { promise, ids };
 }
 
-async function checkLateReply() {
+async function checkLateReply(keys) {
+  const input = await invoke('replacement_input');
+  const doc = input && new PQCDocument(input[0]);
+  const useKey = () => input[1] ? doc.sign() : doc.open();
   const callbacks = window.__TAURI_INTERNALS__.callbacks;
   const get = callbacks.get;
   const seen = new Set();
@@ -40,14 +43,48 @@ async function checkLateReply() {
     return get.call(this, id);
   };
   try {
-    // Rust releases the old open only after this replacement is observing.
-    // Rust checks the result handle locally after the old responder returns.
-    const control = trackCall(() => invoke('resume_pending'));
+    // Rust releases the original request only after this replacement is observing.
+    const replacement = doc && useKey().then(
+      () => { throw new Error('Replacement accepted the old approval'); },
+      error => { if (error !== 'approval denied') throw error; }
+    );
+    const control = trackCall(() => invoke('resume_pending', { replacementId: doc?.rid }));
     const oldCallbacks = await control.promise;
     if (!seen.has(control.ids[0])) throw new Error('Replacement did not observe its own IPC reply');
+    if (doc) {
+      await replacement;
+      const retry = useKey();
+      await invoke('approve_retry', { id: doc.rid });
+      const result = await retry;
+      if (input[1]) {
+        if (!await doc.verify(keys.signer, result)) throw new Error('Freshly approved signature is invalid');
+      } else {
+        const sample = new PQCDocument(await invoke('sample_document', { archived: false }));
+        try {
+          if (!await result.verify(keys.signer, await sample.sign())) throw new Error('Freshly approved plaintext differs');
+        } finally {
+          await result.release();
+          await sample.release();
+        }
+      }
+    }
+    const damaged = new PQCDocument(await invoke('damaged_envelope'));
+    try {
+      const rejected = trackCall(() => damaged.open());
+      await rejected.promise.then(
+        () => { throw new Error('Damaged envelope opened in replacement'); },
+        error => {
+          if (error !== 'invalid or unauthenticated envelope') throw error;
+        }
+      );
+      if (!seen.has(rejected.ids[1])) throw new Error('Replacement did not observe its own error callback');
+    } finally {
+      await damaged.release();
+    }
     if (oldCallbacks.some(id => seen.has(id))) throw new Error('Old IPC reply reached replacement WebView');
   } finally {
     delete callbacks.get;
+    if (doc) await doc.release();
   }
 }
 
@@ -57,7 +94,7 @@ async function checkOtherPanel() {
   await expectUnusable(new PQCDocument(ownerId), keys, 'Foreign owner handle');
 
   if (retired) {
-    await checkLateReply();
+    await checkLateReply(keys);
     for (const id of retired) {
       await expectUnusable(new PQCDocument(id), keys, 'Handle from the closed panel');
     }
@@ -87,13 +124,14 @@ async function checkOtherPanel() {
   } finally {
     await opened.release();
   }
-  await invoke('arm_pending');
-  const pending = trackCall(() => envelope.open());
+  const [id, sign] = await invoke('arm_pending', { envelope: envelope.rid });
+  const input = new PQCDocument(id);
+  const pending = trackCall(() => sign ? input.sign() : input.open());
   pending.promise.then(
-    () => invoke('finish', { result: { Err: 'Old open returned before close' } }),
+    () => invoke('finish', { result: { Err: 'Old command returned before close' } }),
     error => invoke('finish', { result: { Err: String(error) } })
   );
-  await invoke('ready_to_close', { handles: [plaintext.rid, envelope.rid], callbacks: pending.ids });
+  await invoke('ready_to_close', { input: id, handles: [plaintext.rid, envelope.rid], callbacks: pending.ids });
 }
 
 async function checkDocuments() {
