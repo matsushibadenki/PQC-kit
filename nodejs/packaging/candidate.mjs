@@ -39,7 +39,7 @@ export function recordConsumer(path, sha256, artifactId, output) {
 
 export function assemble(directory, run, jobs) {
   const checks = {};
-  for (const name of ['packages', 'macos', 'ios', 'linux-webview', 'windows-webview']) {
+  for (const name of ['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox']) {
     assert.equal(jobs[name]?.result, 'success', 'required CI job: ' + name);
     checks[name] = jobs[name].result;
   }

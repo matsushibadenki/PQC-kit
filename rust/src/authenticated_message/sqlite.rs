@@ -93,27 +93,37 @@ impl SqliteInbox {
         Ok(Self { verifier, db })
     }
 
+    /// Reject envelopes larger than this byte count before decryption. The default is unlimited.
+    #[must_use]
+    pub fn with_max_envelope_bytes(mut self, max: usize) -> Self {
+        self.verifier.max_envelope_bytes = max;
+        self
+    }
+
     /// Verify before taking the write lock. Return the document's receipt ID only after commit.
     pub fn import(&mut self, envelope: &[u8]) -> Result<i64, ImportError> {
-        let msg = self.verifier.verify(envelope)?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let id: i64 = tx
-            .query_row(
-                "INSERT INTO pqc_receipts(purpose, sender_key_id, message_id) VALUES (?1, ?2, ?3)
-             ON CONFLICT(purpose, sender_key_id, message_id) DO NOTHING RETURNING id",
-                params![self.verifier.purpose, msg.sender_key_id, msg.message_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(MessageError::Replay)?;
-        tx.query_row(
-            "INSERT INTO pqc_documents(receipt_id, body) VALUES (?1, ?2) RETURNING receipt_id",
-            params![id, msg.body.as_slice()],
-            |_| Ok(()),
-        )?;
-        tx.commit()?;
-        Ok(id)
+        self.verifier.with_verified(envelope, |msg| {
+            let tx = self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let insert_receipt = "INSERT INTO pqc_receipts(purpose, sender_key_id, message_id)
+                VALUES (?1, ?2, ?3)
+                ON CONFLICT(purpose, sender_key_id, message_id) DO NOTHING RETURNING id";
+            let id: i64 = tx
+                .query_row(
+                    insert_receipt,
+                    params![self.verifier.purpose, msg.sender, msg.message_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(MessageError::Replay)?;
+            tx.query_row(
+                "INSERT INTO pqc_documents(receipt_id, body) VALUES (?1, ?2) RETURNING receipt_id",
+                params![id, msg.body],
+                |_| Ok(()),
+            )?;
+            tx.commit()?;
+            Ok(id)
+        })
     }
 }

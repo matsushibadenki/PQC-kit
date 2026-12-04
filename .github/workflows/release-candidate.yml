@@ -20,9 +20,12 @@ jobs:
   windows-webview:
     uses: ./.github/workflows/windows-webview.yml
 
+  postgres-inbox:
+    uses: ./.github/workflows/postgres-inbox.yml
+
   record:
     name: Assemble verification record
-    needs: [packages, macos, ios, linux-webview, windows-webview]
+    needs: [packages, macos, ios, linux-webview, windows-webview, postgres-inbox]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

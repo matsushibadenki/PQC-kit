@@ -204,3 +204,17 @@ fn purpose_length_is_in_utf8_bytes_and_empty_body_is_valid() {
         ));
     }
 }
+
+#[test]
+fn envelope_limit_is_inclusive_and_rejections_preserve_capacity() {
+    let key = Recipient::generate().unwrap();
+    let sender = Signer::generate().unwrap();
+    let send = |body: &[u8]| seal_authenticated(&sender, &key.public_key(), PURPOSE, body).unwrap();
+    let exact = send(b"a");
+    let over = send(b"ab");
+    assert_eq!(over.len(), exact.len() + 1);
+    let receiver = inbox(&key, &sender, PURPOSE, 1).with_max_envelope_bytes(exact.len());
+    assert_eq!(receiver.open(&over), Err(MessageError::InvalidMessage));
+    assert_eq!(receiver.open(&exact).unwrap().body.as_slice(), b"a");
+    assert_eq!(receiver.open(&exact), Err(MessageError::Replay));
+}

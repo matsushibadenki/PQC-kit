@@ -1,6 +1,8 @@
 //! Sender-authenticated document delivery using Profile 1.
 //! An inbox has a fixed purpose and shares its replay history across calls to `open`.
 
+#[cfg(feature = "postgres-inbox")]
+pub mod postgres;
 #[cfg(feature = "sqlite-inbox")]
 pub mod sqlite;
 
@@ -128,6 +130,7 @@ struct MessageVerifier {
     recipients: RecipientKeyring,
     senders: VerifierKeyring,
     purpose: String,
+    max_envelope_bytes: usize,
 }
 
 impl MessageVerifier {
@@ -141,25 +144,32 @@ impl MessageVerifier {
             recipients,
             senders,
             purpose: purpose.to_owned(),
+            max_envelope_bytes: usize::MAX,
         })
     }
 
-    fn verify(&self, envelope: &[u8]) -> Result<ReceivedMessage, MessageError> {
-        let (recipient, inner) = self.recipients.open_with_key_id(envelope)?;
+    fn with_verified<T, E: From<MessageError>>(
+        &self,
+        envelope: &[u8],
+        receive: impl FnOnce(&SignedMessage<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        if envelope.len() > self.max_envelope_bytes {
+            return Err(MessageError::InvalidMessage.into());
+        }
+        let (recipient, inner) = self
+            .recipients
+            .open_with_key_id(envelope)
+            .map_err(MessageError::from)?;
         let inner = Zeroizing::new(inner);
         let msg = SignedMessage::parse(&inner).ok_or(MessageError::InvalidMessage)?;
         if msg.recipient != &recipient
             || msg.purpose != self.purpose.as_bytes()
             || !self.senders.verify(msg.sender, msg.signed, msg.signature)
         {
-            return Err(MessageError::InvalidMessage);
+            return Err(MessageError::InvalidMessage.into());
         }
 
-        Ok(ReceivedMessage {
-            sender_key_id: *msg.sender,
-            message_id: *msg.message_id,
-            body: Zeroizing::new(msg.body.to_vec()),
-        })
+        receive(&msg)
     }
 }
 
@@ -185,11 +195,17 @@ impl AuthenticatedInbox {
         })
     }
 
+    /// Reject envelopes larger than this byte count before decryption. The default is unlimited.
+    #[must_use]
+    pub fn with_max_envelope_bytes(mut self, max: usize) -> Self {
+        self.verifier.max_envelope_bytes = max;
+        self
+    }
+
     /// Return the verified body only on the first acceptance of this sender and message ID.
     pub fn open(&self, envelope: &[u8]) -> Result<ReceivedMessage, MessageError> {
-        let msg = self.verifier.verify(envelope)?;
-        let delivery = (msg.sender_key_id, msg.message_id);
-        {
+        self.verifier.with_verified(envelope, |msg| {
+            let delivery = (*msg.sender, *msg.message_id);
             let mut accepted = self
                 .accepted
                 .lock()
@@ -201,7 +217,12 @@ impl AuthenticatedInbox {
                 return Err(MessageError::InboxFull);
             }
             accepted.insert(delivery);
-        }
-        Ok(msg)
+            drop(accepted);
+            Ok(ReceivedMessage {
+                sender_key_id: *msg.sender,
+                message_id: *msg.message_id,
+                body: Zeroizing::new(msg.body.to_vec()),
+            })
+        })
     }
 }

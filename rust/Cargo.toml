@@ -6,9 +6,12 @@ license = "MIT"
 description = "Versioned hybrid encryption and signatures"
 
 [features]
+postgres-device-auth = ["dep:postgres"]
+postgres-inbox = ["dep:postgres"]
 sqlite-inbox = ["dep:rusqlite"]
 
 [dependencies]
+postgres = { version = "0.19", optional = true }
 aws-lc-rs = "1.19"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"], optional = true }
 serde = { version = "1", features = ["derive"] }

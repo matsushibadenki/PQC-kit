@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: integration-test-only
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+  receiver-a: &receiver
+    image: pqc-postgres-inbox-test:local
+    build:
+      context: ../..
+      dockerfile: tests/postgres-inbox/Dockerfile
+    environment:
+      PQC_TEST_DB: host=db dbname=postgres user=receiver password=integration-receiver-only
+  receiver-b:
+    <<: *receiver
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: "${PQC_TEST_SUBNET:-10.233.0.0/28}"

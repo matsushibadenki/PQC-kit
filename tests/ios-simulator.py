@@ -10,6 +10,8 @@ from pathlib import Path
 
 SWIFT_PACKAGE = Path(__file__).resolve().parents[1] / "swift"
 REQUIRED_CASES = {
+    "DeviceAuthTests/testBindsIdentityByUTF8AndKeyID()",
+    "DeviceAuthTests/testRejectsMalformedChallenges()",
     "FrozenProfileTests/testFrozenProfileAndRecipientRotation()",
     "ProfileTests/testEncryption()",
     "ProfileTests/testSignatures()",

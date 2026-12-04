@@ -9,7 +9,7 @@ import test from 'node:test';
 import { assemble } from './candidate.mjs';
 
 const platforms = ['darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'win32-x64'];
-const jobs = Object.fromEntries(['packages', 'macos', 'ios', 'linux-webview', 'windows-webview']
+const jobs = Object.fromEntries(['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox']
   .map(name => [name, { result: 'success' }]));
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
 
@@ -49,6 +49,7 @@ test('CLI links the five archives and ten successful checks, including earlier a
   const report = JSON.parse(readFileSync(join(output, 'verification.json')));
   assert.deepEqual(report.archives.map(a => a.target), platforms);
   assert.equal(report.commit, run.commit);
+  assert.equal(report.checks['postgres-inbox'], 'success');
   assert.equal(readFileSync(join(output, 'SHA256SUMS'), 'utf8'),
     report.archives.map(a => createHash('sha256').update(a.target).digest('hex') + '  ' + a.filename + '\n').join(''));
   for (const archive of report.archives) {
@@ -71,6 +72,11 @@ test('incomplete checks and receipts for the wrong source, runtime or archive fa
   writeFileSync(path, JSON.stringify(original));
   for (const result of ['failure', 'cancelled', 'skipped']) {
     assert.throws(() => assemble(directory, run, { ...jobs, macos: { result } }), /required CI job/);
+  }
+  for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+    const postgresJob = result ? { result } : undefined;
+    assert.throws(() => assemble(directory, run, { ...jobs, 'postgres-inbox': postgresJob }),
+      /required CI job: postgres-inbox/);
   }
   rmSync(join(directory, 'pqc-check-win32-x64-node20'), { recursive: true });
   assert.throws(() => assemble(directory, run, jobs), /exactly ten/);

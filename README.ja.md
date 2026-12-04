@@ -52,4 +52,4 @@ npm --prefix nodejs run pack:native
 
 公開鍵と本人の対応付け、秘密シードの保管は利用側が担当します。受信者の公開鍵を知っていれば誰でも暗号文を作れるため、送信者を確認する用途には署名検証も使います。初版のプロトコルは第三者によるセキュリティ監査を受けていません。
 
-[組み込み例](docs/USAGE.md) · [設計とバイナリ形式](docs/DESIGN.md) · [ロードマップと検証状況](docs/ROADMAP.md) · [MITライセンス](LICENSE)
+[組み込み例](docs/USAGE.md) · [SwiftとRustのデバイス認証](docs/DEVICE-AUTH.md) · [設計とバイナリ形式](docs/DESIGN.md) · [ロードマップと検証状況](docs/ROADMAP.md) · [MITライセンス](LICENSE)

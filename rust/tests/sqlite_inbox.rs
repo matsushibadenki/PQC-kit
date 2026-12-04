@@ -224,3 +224,26 @@ fn deleting_a_document_preserves_history_and_fresh_ids_still_import() {
     assert_ne!(receiver.import(&message()).unwrap(), id);
     assert_eq!(counts(&db), (2, 1));
 }
+
+#[test]
+fn oversized_envelopes_create_no_receipts_and_the_exact_limit_imports() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("inbox.db");
+    let exact = message();
+    let over = seal_authenticated(
+        &signer(),
+        &recipient().public_key(),
+        PURPOSE,
+        &[0; BODY.len() + 1],
+    )
+    .unwrap();
+    assert_eq!(over.len(), exact.len() + 1);
+    let mut receiver = inbox(&path).unwrap().with_max_envelope_bytes(exact.len());
+    assert!(matches!(
+        receiver.import(&over),
+        Err(ImportError::Message(MessageError::InvalidMessage))
+    ));
+    assert_eq!(counts(&Connection::open(path).unwrap()), (0, 0));
+    receiver.import(&exact).unwrap();
+    check_one_document(dir.path());
+}

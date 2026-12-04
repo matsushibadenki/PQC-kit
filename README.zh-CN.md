@@ -52,4 +52,4 @@ npm --prefix nodejs run pack:native
 
 应用负责验证公钥与身份的绑定，并保护导出的私钥种子。知道接收方公钥的人都可以为其加密消息。如需确认发送方身份，请同时验证签名。此初版协议尚未经独立安全审计。
 
-[接入示例](docs/USAGE.md) · [设计与二进制格式](docs/DESIGN.md) · [路线图与验证进度](docs/ROADMAP.md) · [MIT 许可证](LICENSE)
+[接入示例](docs/USAGE.md) · [Swift 与 Rust 设备认证](docs/DEVICE-AUTH.md) · [设计与二进制格式](docs/DESIGN.md) · [路线图与验证进度](docs/ROADMAP.md) · [MIT 许可证](LICENSE)

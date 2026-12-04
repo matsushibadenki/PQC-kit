@@ -66,11 +66,11 @@ To repeat the digest check locally, append `--sha256` and the build log’s 64-d
 
 ## Release candidates · リリース候補の照合 · 候选版本校验
 
-In Actions, run **Release candidate verification** on the candidate branch or tag. It tests five native archives with Node.js 20 and 24, runs the macOS interoperability and iOS simulator suites, and exercises the Linux and Windows WebViews. When all checks pass, download `pqc-verification-<commit>-<attempt>`. Compare the full commit in `verification.json` with your intended revision. Each archive entry links to the tested artifact and records the SHA-256 of its `.tgz`, both Node versions and their workflow attempts.
+In Actions, run **Release candidate verification** on the candidate branch or tag. It tests five native archives with Node.js 20 and 24, runs the macOS interoperability and iOS simulator suites, exercises the Linux and Windows WebViews, and checks PostgreSQL inbox concurrency and crash recovery. When all checks pass, download `pqc-verification-<commit>-<attempt>`. Compare the full commit in `verification.json` with your intended revision. Each archive entry links to the tested artifact and records the SHA-256 of its `.tgz`, both Node versions and their workflow attempts.
 
-Actionsで候補のブランチまたはタグを選び、**Release candidate verification** を実行します。5種類の配布物をNode.js 20・24で検証し、macOSの相互運用、iOSシミュレータ、Linux・WindowsのWebViewテストも実行します。全項目の合格後に `pqc-verification-<commit>-<attempt>` を取得し、`verification.json` のコミット全文が対象のリビジョンと一致することを確認してください。配布物ごとに、取得先、`.tgz` のSHA-256、テストに使ったNode.jsのバージョンと実行履歴へのリンクが記録されます。
+Actionsで候補のブランチまたはタグを選び、**Release candidate verification** を実行します。5種類の配布物をNode.js 20・24で検証し、macOSの相互運用、iOSシミュレータ、Linux・WindowsのWebView、PostgreSQL受信箱の同時配送と異常終了後の復旧も検証します。全項目の合格後に `pqc-verification-<commit>-<attempt>` を取得し、`verification.json` のコミット全文が対象のリビジョンと一致することを確認してください。配布物ごとに、取得先、`.tgz` のSHA-256、テストに使ったNode.jsのバージョンと実行履歴へのリンクが記録されます。
 
-在 Actions 中选择候选分支或标签，运行 **Release candidate verification**。工作流使用 Node.js 20 和 24 测试五种原生归档，同时运行 macOS 互操作测试、iOS 模拟器测试以及 Linux 和 Windows WebView 测试。全部通过后，下载 `pqc-verification-<commit>-<attempt>`，核对 `verification.json` 中的完整提交哈希。每个归档条目都包含下载链接、`.tgz` 的 SHA-256、两个 Node.js 版本及对应的运行记录链接。
+在 Actions 中选择候选分支或标签，运行 **Release candidate verification**。工作流使用 Node.js 20 和 24 测试五种原生归档，同时运行 macOS 互操作测试、iOS 模拟器测试、Linux 和 Windows WebView 测试，以及 PostgreSQL 收件箱的并发投递和崩溃恢复测试。全部通过后，下载 `pqc-verification-<commit>-<attempt>`，核对 `verification.json` 中的完整提交哈希。每个归档条目都包含下载链接、`.tgz` 的 SHA-256、两个 Node.js 版本及对应的运行记录链接。
 
 Extract the five `.tgz` files from the linked artifacts into the directory containing `SHA256SUMS` and run the command below. For one archive, use `test:packed` on its target platform with the digest from the record. Save the record and archives before the CI artifacts expire.
 

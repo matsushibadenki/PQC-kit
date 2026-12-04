@@ -1,12 +1,17 @@
 //! Experimental challenge–response for a single enrolled account and service.
-//! Share one verifier across requests. Challenge state is process-local.
+//! Share one in-memory verifier across requests or enable the PostgreSQL backend for multiple hosts.
+#[cfg(feature = "postgres-device-auth")]
+pub mod postgres;
 use crate::{Signer, VerifierKeyring, signer_key_id};
 use aws_lc_rs::rand;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -52,6 +57,30 @@ fn valid_name(value: &str) -> bool {
 }
 
 impl Challenge {
+    fn issue(key_id: [u8; 32], now: u64, account: &str, audience: &str) -> Result<Self, AuthError> {
+        let mut nonce = [0; 32];
+        rand::fill(&mut nonce).map_err(|_| AuthError::Unavailable)?;
+        Self::from_issuance(nonce, key_id, now, account, audience)
+    }
+
+    fn from_issuance(
+        nonce: [u8; 32],
+        key_id: [u8; 32],
+        now: u64,
+        account: &str,
+        audience: &str,
+    ) -> Result<Self, AuthError> {
+        Ok(Self {
+            version: VERSION,
+            nonce,
+            key_id,
+            issued_at: now,
+            expires_at: now.checked_add(TTL).ok_or(AuthError::Unavailable)?,
+            account: account.to_owned(),
+            audience: audience.to_owned(),
+        })
+    }
+
     /// Profile 1 message bytes. Timestamps are Unix seconds and lengths count UTF-8 bytes.
     pub fn signing_bytes(&self) -> Result<Vec<u8>, AuthError> {
         if self.version != VERSION
@@ -104,14 +133,57 @@ pub struct Response {
     pub signature: Vec<u8>,
 }
 
+/// A server-side binding for one login session. Store it with the host's session
+/// and retrieve it from that session when verifying a submitted response.
+#[derive(Clone)]
+pub struct LoginSession(Arc<LoginBinding>);
+
+struct LoginBinding {
+    id: [u8; 32],
+    ended: AtomicBool,
+}
+
+impl PartialEq for LoginSession {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.id == other.0.id
+    }
+}
+
+impl Eq for LoginSession {}
+
+impl LoginSession {
+    /// Generate once when the host creates a login session.
+    pub fn generate() -> Result<Self, AuthError> {
+        let mut id = [0; 32];
+        rand::fill(&mut id).map_err(|_| AuthError::Unavailable)?;
+        Ok(Self(Arc::new(LoginBinding {
+            id,
+            ended: AtomicBool::new(false),
+        })))
+    }
+
+    /// End this login attempt, including all clones held by other requests.
+    /// Repeated calls have the same effect. Start a new attempt with `generate`.
+    pub fn end(&self) {
+        self.0.ended.store(true, Ordering::SeqCst);
+    }
+
+    fn is_ended(&self) -> bool {
+        self.0.ended.load(Ordering::SeqCst)
+    }
+}
+
 struct Pending {
     challenge: Challenge,
     started: Instant,
+    session: Option<LoginSession>,
 }
 
 impl Pending {
-    fn expired(&self, now: u64) -> bool {
-        now >= self.challenge.expires_at || self.started.elapsed() >= Duration::from_secs(TTL)
+    fn invalidated(&self, now: u64) -> bool {
+        now >= self.challenge.expires_at
+            || self.started.elapsed() >= Duration::from_secs(TTL)
+            || self.session.as_ref().is_some_and(LoginSession::is_ended)
     }
 }
 
@@ -163,48 +235,68 @@ impl DeviceVerifier {
         Ok(())
     }
 
+    /// Issue an unbound challenge. For a login, use `issue_for_session`.
     pub fn issue(&self, key_id: [u8; 32]) -> Result<Challenge, AuthError> {
+        self.issue_challenge(key_id, None)
+    }
+
+    /// Bind the challenge's nonce to the requesting host session.
+    pub fn issue_for_session(
+        &self,
+        key_id: [u8; 32],
+        session: &LoginSession,
+    ) -> Result<Challenge, AuthError> {
+        self.issue_challenge(key_id, Some(session))
+    }
+
+    fn issue_challenge(
+        &self,
+        key_id: [u8; 32],
+        session: Option<&LoginSession>,
+    ) -> Result<Challenge, AuthError> {
         let mut state = self.state()?;
-        if !state.keys.contains(&key_id) {
+        if session.is_some_and(LoginSession::is_ended) || !state.keys.contains(&key_id) {
             return Err(AuthError::Rejected);
         }
         let now = unix_seconds()?;
-        state.pending.retain(|_, p| !p.expired(now));
+        state.pending.retain(|_, p| !p.invalidated(now));
         if state.pending.len() >= MAX_PENDING {
             return Err(AuthError::Capacity);
         }
-        let mut nonce = [0; 32];
-        rand::fill(&mut nonce).map_err(|_| AuthError::Unavailable)?;
+        let challenge = Challenge::issue(key_id, now, &self.account, &self.audience)?;
+        let nonce = challenge.nonce;
         if state.pending.contains_key(&nonce) {
             return Err(AuthError::Unavailable);
         }
-        let challenge = Challenge {
-            version: VERSION,
-            nonce,
-            key_id,
-            issued_at: now,
-            expires_at: now.checked_add(TTL).ok_or(AuthError::Unavailable)?,
-            account: self.account.clone(),
-            audience: self.audience.clone(),
-        };
         state.pending.insert(
             nonce,
             Pending {
                 challenge: challenge.clone(),
                 started: Instant::now(),
+                session: session.cloned(),
             },
         );
         Ok(challenge)
     }
 
-    /// Success consumes the nonce. Validation, key changes and consumption serialize per account.
+    /// Verify an unbound response. Success consumes the nonce under the enrollment lock.
     pub fn verify(&self, response: &Response) -> Result<(), AuthError> {
-        self.verify_with_clock(response, unix_seconds)
+        self.verify_with_clock(response, None, unix_seconds)
+    }
+
+    /// Consume a valid response only in the host session that requested its challenge.
+    pub fn verify_for_session(
+        &self,
+        response: &Response,
+        session: &LoginSession,
+    ) -> Result<(), AuthError> {
+        self.verify_with_clock(response, Some(session), unix_seconds)
     }
 
     fn verify_with_clock(
         &self,
         response: &Response,
+        session: Option<&LoginSession>,
         clock: impl FnOnce() -> Result<u64, AuthError>,
     ) -> Result<(), AuthError> {
         let mut state = self.state()?;
@@ -212,15 +304,23 @@ impl DeviceVerifier {
             .pending
             .get(&response.nonce)
             .ok_or(AuthError::Rejected)?;
+        if pending.session.as_ref() != session {
+            return Err(AuthError::Rejected);
+        }
+        if session.is_some_and(LoginSession::is_ended) {
+            state.pending.remove(&response.nonce);
+            return Err(AuthError::Rejected);
+        }
         let challenge = &pending.challenge;
         let valid = state.keys.verify(
             &challenge.key_id,
             &challenge.signing_bytes()?,
             &response.signature,
         );
-        // Check expiry at commit time, including time spent waiting or verifying.
+        // A session can end while the signatures are being verified.
+        // This final check decides the ordering between acceptance and end().
         let now = clock()?;
-        if pending.expired(now) {
+        if pending.invalidated(now) {
             state.pending.remove(&response.nonce);
             return Err(AuthError::Rejected);
         }
@@ -237,29 +337,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ending_a_session_before_commit_rejects_an_in_flight_valid_signature() {
+        use std::{sync::Barrier, thread};
+        let signer = Signer::generate().unwrap();
+        let key = signer.public_key();
+        let verifier =
+            DeviceVerifier::new("alice", "files", VerifierKeyring::new([&key]).unwrap()).unwrap();
+        let session = LoginSession::generate().unwrap();
+        let challenge = verifier
+            .issue_for_session(signer_key_id(&key).unwrap(), &session)
+            .unwrap();
+        let response = challenge.respond(&signer, "alice", "files").unwrap();
+        let barrier = Barrier::new(2);
+        thread::scope(|scope| {
+            let verifying = scope.spawn(|| {
+                verifier.verify_with_clock(&response, Some(&session), || {
+                    // Hold the verifier after both signatures have been checked.
+                    barrier.wait();
+                    barrier.wait();
+                    Ok(challenge.issued_at)
+                })
+            });
+            barrier.wait();
+            session.end();
+            barrier.wait();
+            assert_eq!(verifying.join().unwrap(), Err(AuthError::Rejected));
+        });
+    }
+
+    #[test]
+    fn ended_logins_release_pending_capacity_on_the_next_issue() {
+        let key = Signer::generate().unwrap().public_key();
+        let verifier =
+            DeviceVerifier::new("alice", "files", VerifierKeyring::new([&key]).unwrap()).unwrap();
+        let session = LoginSession::generate().unwrap();
+        let key_id = signer_key_id(&key).unwrap();
+        for _ in 0..MAX_PENDING {
+            verifier.issue_for_session(key_id, &session).unwrap();
+        }
+        assert!(matches!(verifier.issue(key_id), Err(AuthError::Capacity)));
+        session.end();
+        assert!(verifier.issue(key_id).is_ok());
+        assert_eq!(verifier.state().unwrap().pending.len(), 1);
+    }
+
+    #[test]
     fn expiry_is_exclusive_at_commit() {
         let signer = Signer::generate().unwrap();
         let key = signer.public_key();
         let verifier =
             DeviceVerifier::new("alice", "files", VerifierKeyring::new([&key]).unwrap()).unwrap();
-        let issue = || {
-            let challenge = verifier.issue(signer_key_id(&key).unwrap()).unwrap();
-            let response = challenge.respond(&signer, "alice", "files").unwrap();
-            (challenge.expires_at, response)
-        };
-        let (deadline, response) = issue();
-        assert_eq!(
-            verifier.verify_with_clock(&response, || Ok(deadline - 1)),
-            Ok(())
-        );
-        for delta in [0, 1] {
+        let login = LoginSession::generate().unwrap();
+        for session in [None, Some(&login)] {
+            let issue = || {
+                let challenge = verifier
+                    .issue_challenge(signer_key_id(&key).unwrap(), session)
+                    .unwrap();
+                let response = challenge.respond(&signer, "alice", "files").unwrap();
+                (challenge.expires_at, response)
+            };
             let (deadline, response) = issue();
             assert_eq!(
-                verifier.verify_with_clock(&response, || Ok(deadline + delta)),
-                Err(AuthError::Rejected)
+                verifier.verify_with_clock(&response, session, || Ok(deadline - 1)),
+                Ok(())
             );
-            // A clock correction cannot restore the expired challenge.
-            assert_eq!(verifier.verify(&response), Err(AuthError::Rejected));
+            for delta in [0, 1] {
+                let (deadline, response) = issue();
+                assert_eq!(
+                    verifier.verify_with_clock(&response, session, || Ok(deadline + delta)),
+                    Err(AuthError::Rejected)
+                );
+                // A clock correction cannot restore the expired challenge.
+                assert_eq!(
+                    verifier.verify_with_clock(&response, session, || Ok(deadline - 1)),
+                    Err(AuthError::Rejected)
+                );
+            }
         }
     }
 }

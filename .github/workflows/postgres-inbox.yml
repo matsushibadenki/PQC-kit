@@ -1,0 +1,29 @@
+name: PostgreSQL authenticated inbox
+
+on:
+  pull_request:
+    paths: &inbox_paths
+      - '.github/workflows/postgres-inbox.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust/**'
+      - 'tests/postgres-inbox/**'
+  push:
+    branches: [main]
+    paths: *inbox_paths
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  concurrent-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test two hosts sharing inbox and device authentication state
+        run: python3 tests/postgres-inbox/run.py
