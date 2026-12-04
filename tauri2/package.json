@@ -1,0 +1,11 @@
+{
+  "name": "pqc-kit-tauri",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": "./index.js",
+  "types": "./index.d.ts",
+  "files": ["index.js", "index.d.ts"],
+  "peerDependencies": { "@tauri-apps/api": "^2.0.0" }
+}

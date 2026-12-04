@@ -1,0 +1,25 @@
+# PQC Kit
+
+[English](README.md) · [日本語](README.ja.md) · 简体中文
+
+可以在 Swift 中加密消息，在 Node.js 中解密，也可以在 Rust 中签名，由 iOS 应用验证。四个软件包共用一种二进制格式。加密采用 X-Wing（ML-KEM-768 与 X25519）、HKDF-SHA384 和 AES-256-GCM。验证签名时，Ed25519 和 ML-DSA-65 必须同时通过。
+
+轮换接收密钥时，可通过密钥环发布当前公钥，同时用保留的旧密钥解密历史消息。
+
+| 软件包 | 接入方式 |
+| --- | --- |
+| [Swift](swift/) | 将本地 Swift 软件包添加到 iOS 26 及以上或 macOS 26 及以上的目标，底层使用 CryptoKit。 |
+| [Node.js](nodejs/) | 在本地编译 Node-API 原生模块，从 JavaScript 或 TypeScript 导入。 |
+| [Rust](rust/) | 在 Cargo 中将 `pqc-kit` 添加为本地路径依赖。 |
+| [Tauri 2](tauri2/) | 注册 Rust 插件，向所选 WebView 授予命令权限。前端通过句柄操作保存在 Rust 中的文档。 |
+
+安装 Rust 工具链、C 编译器和 CMake 后，可在仓库根目录运行以下命令试用 Node.js 软件包。
+
+```sh
+npm --prefix nodejs run build
+npm --prefix nodejs test
+```
+
+应用负责验证公钥与身份的绑定，并保护导出的私钥种子。知道接收方公钥的人都可以为其加密消息。如需确认发送方身份，请同时验证签名。此初版协议尚未经独立安全审计。
+
+[接入示例](docs/USAGE.md) · [设计与二进制格式](docs/DESIGN.md) · [路线图与验证进度](docs/ROADMAP.md) · [MIT 许可证](LICENSE)

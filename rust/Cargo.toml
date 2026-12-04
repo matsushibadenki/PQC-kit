@@ -1,0 +1,15 @@
+[package]
+name = "pqc-kit"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Versioned hybrid encryption and signatures"
+
+[dependencies]
+aws-lc-rs = "1.19"
+x-wing = { version = "=0.1.1", features = ["getrandom", "zeroize"] }
+zeroize = "1.9"
+
+[[test]]
+name = "frozen_profile"
+path = "../tests/frozen_profile.rs"

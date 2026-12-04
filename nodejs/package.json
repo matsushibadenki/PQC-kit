@@ -1,0 +1,14 @@
+{
+  "name": "pqc-kit-native",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "index.cjs",
+  "types": "index.d.ts",
+  "files": ["index.cjs", "index.d.ts", "pqc-kit.node"],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test.cjs"
+  },
+  "engines": { "node": ">=20" }
+}

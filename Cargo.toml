@@ -1,0 +1,4 @@
+[workspace]
+members = ["rust", "nodejs", "tauri2"]
+default-members = ["rust"]
+resolver = "2"
