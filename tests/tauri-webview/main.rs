@@ -19,17 +19,24 @@ fn sample_document(webview: Webview, archived: bool) -> ResourceId {
 }
 
 #[tauri::command]
-fn finish(app: AppHandle, error: Option<String>) {
-    if let Some(reason) = error {
-        eprintln!("WebView test failed: {reason}");
-        app.exit(1);
-    } else {
-        println!("PQC WebView checks passed");
-        app.exit(0);
+fn finish(app: AppHandle, result: Result<(), String>) {
+    match result {
+        Ok(()) => {
+            println!("PQC WebView checks passed");
+            app.exit(0);
+        }
+        Err(reason) => {
+            eprintln!("WebView test failed: {reason}");
+            app.exit(1);
+        }
     }
 }
 
 fn main() {
+    eprintln!(
+        "WebView runtime: {}",
+        tauri::webview_version().expect("installed WebView runtime")
+    );
     tauri::Builder::default()
         .plugin(tauri_plugin_pqc_kit::init_with_keyring(
             RecipientKeyring::new(

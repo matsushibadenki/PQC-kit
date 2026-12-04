@@ -1,0 +1,62 @@
+name: Windows x64 Tauri WebView2
+
+on:
+  pull_request:
+    paths: &webview_paths
+      - '.github/workflows/windows-webview.yml'
+      - '.gitattributes'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust/**'
+      - 'nodejs/Cargo.toml'
+      - 'tauri2/**'
+      - 'swift/Tests/PQCKitTests/Profile1/**'
+      - 'tests/tauri-webview/**'
+  push:
+    branches: [main]
+    paths: *webview_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  webview2:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          architecture: x64
+          package-manager-cache: false
+      - name: Install the MSVC Rust toolchain
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - name: Ensure the Evergreen WebView2 runtime is installed
+        shell: pwsh
+        run: |
+          $client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          foreach ($key in @("HKLM:\SOFTWARE\WOW6432Node\$client", "HKCU:\SOFTWARE\$client")) {
+            $pv = Get-ItemPropertyValue -Path $key -Name pv -ErrorAction SilentlyContinue
+            if ($pv -and [version]$pv -gt [version]'0.0.0.0') {
+              Write-Host "Installed WebView2 runtime $pv"
+              return
+            }
+          }
+          $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation') {
+            throw 'Invalid Microsoft WebView2 bootstrapper signature'
+          }
+          $setup = Start-Process $installer -ArgumentList '/silent', '/install' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "WebView2 installation exited with $($setup.ExitCode)" }
+      - name: Check document handles in WebView2
+        shell: cmd
+        run: call tests\tauri-webview\run-windows.cmd

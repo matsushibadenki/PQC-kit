@@ -193,13 +193,27 @@ The reference check needs OpenSSL 3.5+ on PATH. Run the exchange on macOS 26+ wi
 bash tests/tauri-webview/run-linux.sh
 ```
 
-Run on Linux with Rust, Node.js/npm, CMake, WebKitGTK 4.1 development files, D-Bus, Xvfb, xauth and GNU timeout. The test builds a local Tauri app and loads the package’s JavaScript API in WebKitGTK. It checks signatures on a decrypted document and on plaintext recovered from an archived Profile 1 envelope, then releases the handles and checks that each one is rejected. A successful run prints `PQC WebView checks passed`.
+Run on Linux with Rust, Node.js/npm, CMake, WebKitGTK 4.1 development files, D-Bus, Xvfb and xauth. The test builds a local Tauri app and loads the package’s JavaScript API in WebKitGTK. It checks signatures on a decrypted document and on plaintext recovered from an archived Profile 1 envelope, then releases the handles and checks that each one is rejected. A successful run prints `PQC WebView checks passed`.
 
-LinuxでRust、Node.js・npm、CMake、WebKitGTK 4.1の開発パッケージ、D-Bus、Xvfb、xauth、GNU timeoutを用意して実行します。テスト用のTauriアプリが実際のWebKitGTKでパッケージのJavaScript APIを読み込みます。新旧の受信鍵で復号した文書の署名と、解放した各ハンドルが拒否されることを確認します。成功時は `PQC WebView checks passed` と表示します。
+LinuxでRust、Node.js・npm、CMake、WebKitGTK 4.1の開発パッケージ、D-Bus、Xvfb、xauthを用意して実行します。テスト用のTauriアプリが実際のWebKitGTKでパッケージのJavaScript APIを読み込みます。新旧の受信鍵で復号した文書の署名と、解放した各ハンドルが拒否されることを確認します。成功時は `PQC WebView checks passed` と表示します。
 
-在 Linux 上安装 Rust、Node.js/npm、CMake、WebKitGTK 4.1 开发包、D-Bus、Xvfb、xauth 和 GNU timeout 后运行。测试用 Tauri 应用在真实 WebKitGTK 中加载软件包的 JavaScript API，验证用新旧接收密钥解密所得文档的签名，随后释放所有句柄并确认它们无法再使用。成功时输出 `PQC WebView checks passed`。
+在 Linux 上安装 Rust、Node.js/npm、CMake、WebKitGTK 4.1 开发包、D-Bus、Xvfb 和 xauth 后运行。测试用 Tauri 应用在真实 WebKitGTK 中加载软件包的 JavaScript API，验证用新旧接收密钥解密所得文档的签名，随后释放所有句柄并确认它们无法再使用。成功时输出 `PQC WebView checks passed`。
 
 [Linux dependencies and CI · Linux依存関係とCI · Linux 依赖和 CI](../.github/workflows/linux-webview.yml)
+
+### Windows x64 · Tauri WebView2
+
+```cmd
+.\tests\tauri-webview\run-windows.cmd
+```
+
+Run from the repository root on a Windows x64 desktop with the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools and Windows SDK, CMake, Node.js/npm and the Evergreen WebView2 Runtime. The launcher runs the same JavaScript checks as Linux. After compilation, the host has 90 seconds to finish. Success requires both exit code 0 and the guest’s completion line `PQC WebView checks passed`.
+
+Windows x64で、x64 MSVC版Rust、Visual StudioのC++ビルドツールとWindows SDK、CMake、Node.js・npm、Evergreen WebView2 Runtimeを用意し、リポジトリのルートで実行します。Linuxと同じJavaScriptテストが走ります。ビルド後の制限時間は90秒で、終了コード0と、ゲストの完了を示す `PQC WebView checks passed` の両方を確認します。
+
+在 Windows x64 桌面安装 x64 MSVC 版 Rust、Visual Studio C++ 生成工具和 Windows SDK、CMake、Node.js/npm 以及 Evergreen WebView2 Runtime，然后在仓库根目录运行。启动脚本执行与 Linux 相同的 JavaScript 测试。编译完成后限时 90 秒，退出码为 0 且收到前端完成标记 `PQC WebView checks passed` 才算通过。
+
+[Windows CI](../.github/workflows/windows-webview.yml) · [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#windows) · [WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
 ### macOS CI
 

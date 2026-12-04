@@ -33,6 +33,6 @@ async function checkDocuments() {
 }
 
 checkDocuments().then(
-  () => invoke('finish', { error: null }),
-  error => invoke('finish', { error: String(error) })
+  () => invoke('finish', { result: { Ok: null } }),
+  error => invoke('finish', { result: { Err: String(error) } })
 );
