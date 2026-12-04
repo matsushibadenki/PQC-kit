@@ -47,10 +47,12 @@ final class ProfileTests: XCTestCase {
         XCTAssertTrue(try verify(read("node.signature"), for: nodeMessage, publicKey: read("node.pub")))
         let restored = try Signer(seed: read("node.signer.seed"))
         XCTAssertEqual(restored.publicKey, try read("node.pub"))
+        // Sign a distinct response and encrypt it to the reply recipient's public key.
+        let reply = Data([1]) + nodeMessage
         let signer = try Signer()
         try signer.exportSeed().write(to: dir.appendingPathComponent("swift.signer.seed"))
         try signer.publicKey.write(to: dir.appendingPathComponent("swift.pub"))
-        try signer.sign(nodeMessage).write(to: dir.appendingPathComponent("swift.signature"))
-        try seal(nodeMessage, to: read("recipient.pub")).write(to: dir.appendingPathComponent("swift.envelope"))
+        try signer.sign(reply).write(to: dir.appendingPathComponent("swift.signature"))
+        try seal(reply, to: read("reply.recipient.pub")).write(to: dir.appendingPathComponent("swift.envelope"))
     }
 }

@@ -1,0 +1,51 @@
+name: Node native packages
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/node-native*.yml'
+      - '.gitattributes'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tauri2/Cargo.toml'
+      - 'tests/tauri-webview/Cargo.toml'
+      - 'LICENSE'
+      - 'rust/**'
+      - 'nodejs/**'
+      - 'docs/NODE-DISTRIBUTION.md'
+      - 'swift/Tests/PQCKitTests/Profile1/**'
+  workflow_dispatch:
+    inputs:
+      all_targets:
+        description: Also build and test macOS and Linux (x64 and arm64)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/node-native-target.yml
+    with:
+      runner: windows-2025
+      target: win32-x64
+
+  other-targets:
+    if: github.event_name == 'workflow_dispatch' && inputs.all_targets
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: macos-15-intel
+            target: darwin-x64
+          - runner: ubuntu-22.04
+            target: linux-x64-glibc
+          - runner: ubuntu-22.04-arm
+            target: linux-arm64-glibc
+    uses: ./.github/workflows/node-native-target.yml
+    with:
+      runner: ${{ matrix.runner }}
+      target: ${{ matrix.target }}

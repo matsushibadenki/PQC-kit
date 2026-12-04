@@ -9,15 +9,14 @@ A recipient keyring publishes the current public key and opens messages for reta
 | Package | Integration |
 | --- | --- |
 | [Swift](swift/) | Add the local Swift package to an iOS 26+ or macOS 26+ target. CryptoKit handles all cryptography. |
-| [Node.js](nodejs/) | Build the Node-API addon locally, then import the package from JavaScript or TypeScript. |
+| [Node.js](nodejs/) | Install the archive for your OS and Node CPU architecture with npm. Includes TypeScript declarations. |
 | [Rust](rust/) | Add `pqc-kit` as a Cargo path dependency. |
 | [Tauri 2](tauri2/) | Register the Rust plugin and grant commands to selected webviews. The frontend works with document handles. |
 
-From the repository root, try the Node.js package with a Rust toolchain, C compiler and CMake installed.
+To create a tested Node.js distribution from source, run the following from the repository root with the Rust and C build tools installed. Recipient applications need Node.js and npm. [Installation guide](docs/NODE-DISTRIBUTION.md)
 
 ```sh
-npm --prefix nodejs run build
-npm --prefix nodejs test
+npm --prefix nodejs run pack:native
 ```
 
 The application authenticates public keys and protects exported private seeds. Anyone with the recipient’s public key can encrypt to it. Verify a detached signature when the sender’s identity matters. This initial protocol has not undergone independent security review.

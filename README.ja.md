@@ -9,15 +9,14 @@ Swiftで暗号化したメッセージをNode.jsで復号したり、Rustで署�
 | パッケージ | 導入方法 |
 | --- | --- |
 | [Swift](swift/) | iOS 26以降・macOS 26以降のターゲットにローカルSwiftパッケージを追加します。暗号処理はCryptoKitが担当します。 |
-| [Node.js](nodejs/) | Node-APIアドオンをビルドし、JavaScriptまたはTypeScriptから読み込みます。 |
+| [Node.js](nodejs/) | OSとNode.jsのCPUに合うアーカイブをnpmで導入します。TypeScriptの型定義を同梱しています。 |
 | [Rust](rust/) | Cargoのパス依存関係に `pqc-kit` を追加します。 |
 | [Tauri 2](tauri2/) | Rustプラグインを登録し、対象のWebViewにコマンドの権限を付与します。文書はRustに保持し、画面側からはハンドルで操作します。 |
 
-Rustツールチェーン、Cコンパイラ、CMakeがある環境では、ルートから次のコマンドでNode.js版を試せます。
+配布用アーカイブを作るには、Rust・Cのビルド環境でルートから次のコマンドを実行します。利用側はNode.jsとnpmで導入できます。[インストール手順](docs/NODE-DISTRIBUTION.md)
 
 ```sh
-npm --prefix nodejs run build
-npm --prefix nodejs test
+npm --prefix nodejs run pack:native
 ```
 
 公開鍵と本人の対応付け、秘密シードの保管は利用側が担当します。受信者の公開鍵を知っていれば誰でも暗号文を作れるため、送信者を確認する用途には署名検証も使います。初版のプロトコルは第三者によるセキュリティ監査を受けていません。

@@ -1,0 +1,3 @@
+# Cryptographic test vectors must retain their exact wire bytes on every checkout.
+swift/Tests/PQCKitTests/Profile1/* binary
+swift/Tests/PQCKitTests/XWing/test-vectors.json text eol=lf

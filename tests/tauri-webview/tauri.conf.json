@@ -1,0 +1,19 @@
+{
+  "productName": "PQC WebView test",
+  "version": "0.1.0",
+  "identifier": "test.pqc.webview",
+  "build": { "frontendDist": "web" },
+  "app": {
+    "windows": [{ "label": "main", "title": "PQC WebView test" }],
+    "security": {
+      "capabilities": [{
+        "identifier": "test-main",
+        "windows": ["main"],
+        "permissions": [
+          "pqc-kit:allow-public-keys", "pqc-kit:allow-seal", "pqc-kit:allow-open",
+          "pqc-kit:allow-sign", "pqc-kit:allow-verify", "pqc-kit:allow-release"
+        ]
+      }]
+    }
+  }
+}

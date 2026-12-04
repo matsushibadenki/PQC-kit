@@ -10,6 +10,8 @@
 
 [Apple CryptoKit](https://developer.apple.com/documentation/cryptokit/xwingmlkem768x25519) · [RustCrypto X-Wing 0.1.1](https://docs.rs/x-wing/0.1.1/x_wing/) · [X-Wing draft 06](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-06) · [AWS-LC signatures](https://docs.rs/aws-lc-rs/1.19.0/aws_lc_rs/signature/) · [FIPS 203](https://doi.org/10.6028/NIST.FIPS.203) · [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204)
 
+[Drafts 06–11 and the Profile 1 suite ID · 草案06〜11と方式IDの判断 · 草案 06–11 与 Profile 1 方案标识符](XWING-REVISIONS.md)
+
 ## Binary format · バイナリ形式 · 二进制格式
 
 All offsets and lengths are in bytes. 位置と長さはバイト単位です。偏移量和长度均以字节为单位。 `||` denotes concatenation（連結、拼接）.
@@ -73,10 +75,12 @@ The seven binary files under the Swift **test** target are shared by the Rust, S
 
 [Binary fixtures](../swift/Tests/PQCKitTests/Profile1/) · [Independent generator](../tests/profile1-reference.mjs) · [Pinned X-Wing corpus](https://docs.rs/crate/x-wing/0.1.1/source/tests/test-vectors.json) · [OpenSSL deterministic test mode](https://docs.openssl.org/3.5/man7/EVP_SIGNATURE-ML-DSA/)
 
-From the repository root, after fetching Cargo dependencies, compare all bytes with Node.js and OpenSSL 3.5+ on PATH. The generator verifies the input corpus SHA-256 before use.  
-Cargo依存関係の取得後、Node.jsとOpenSSL 3.5以降を使ってルートから実行すると、元データのSHA-256と7ファイルの全バイトを照合できます。  
-获取 Cargo 依赖并安装 Node.js 和 OpenSSL 3.5 及以上后，从仓库根目录运行以下命令，即可校验输入的 SHA-256 并逐字节比对7个文件。
+From the repository root, use Node.js and OpenSSL 3.5+ on PATH to verify the bundled corpus SHA-256 and compare all seven files byte for byte.
+
+ルートでNode.jsとOpenSSL 3.5以降を使い、同梱データのSHA-256と7ファイルの全バイトを照合できます。
+
+在仓库根目录使用 Node.js 和 OpenSSL 3.5 及以上版本，即可校验随附样本的 SHA-256 并逐字节比对七个文件。
 
 ```sh
-node tests/profile1-reference.mjs "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/x-wing-0.1.1/tests/test-vectors.json
+node tests/profile1-reference.mjs swift/Tests/PQCKitTests/XWing/test-vectors.json
 ```

@@ -8,7 +8,9 @@
   "files": ["index.cjs", "index.d.ts", "pqc-kit.node"],
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test.cjs"
+    "pack:native": "node packaging/pack.mjs",
+    "test:packed": "node packaging/verify.mjs",
+    "test": "node --test test.cjs packaging/verify.test.mjs"
   },
   "engines": { "node": ">=20" }
 }

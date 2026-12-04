@@ -1,0 +1,44 @@
+use std::sync::Arc;
+use tauri::{AppHandle, ResourceId, Webview};
+use tauri_plugin_pqc_kit::{Document, Recipient, RecipientKeyring, Signer, attach};
+
+macro_rules! fixture {
+    ($file:literal) => {
+        include_bytes!(concat!("../../swift/Tests/PQCKitTests/Profile1/", $file))
+    };
+}
+
+#[tauri::command]
+fn sample_document(webview: Webview, archived: bool) -> ResourceId {
+    let bytes: &[u8] = if archived {
+        fixture!("envelope.bin")
+    } else {
+        fixture!("plaintext.bin")
+    };
+    attach(&webview, Arc::new(Document::new(bytes.to_vec())))
+}
+
+#[tauri::command]
+fn finish(app: AppHandle, error: Option<String>) {
+    if let Some(reason) = error {
+        eprintln!("WebView test failed: {reason}");
+        app.exit(1);
+    } else {
+        println!("PQC WebView checks passed");
+        app.exit(0);
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_pqc_kit::init_with_keyring(
+            RecipientKeyring::new(
+                Recipient::generate().expect("recipient"),
+                [Recipient::from_seed(fixture!("recipient.seed")).expect("fixture recipient")],
+            ),
+            Signer::generate().expect("signer"),
+        ))
+        .invoke_handler(tauri::generate_handler![sample_document, finish])
+        .run(tauri::generate_context!())
+        .expect("start WebView test");
+}

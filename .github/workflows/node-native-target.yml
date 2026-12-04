@@ -1,0 +1,83 @@
+name: Build and verify a Node archive
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ inputs.target }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      filename: ${{ steps.pack.outputs.filename }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install the build toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Build and smoke-test the archive
+        id: pack
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/pqc-build
+          RUSTUP_TOOLCHAIN: '1.99.1'
+          # The locked AWS-LC crate provides Windows x64 objects if NASM is absent.
+          AWS_LC_SYS_PREBUILT_NASM: ${{ runner.os == 'Windows' && '1' || '' }}
+          PQC_EXPECT_TARGET: ${{ inputs.target }}
+        run: npm --prefix nodejs run pack:native
+      - name: Upload the tested archive
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-node-${{ inputs.target }}-${{ github.run_attempt }}
+          path: nodejs/dist/${{ steps.pack.outputs.filename }}
+          if-no-files-found: error
+          compression-level: 0
+
+  verify:
+    name: Clean install ${{ inputs.target }} (Node ${{ matrix.node }})
+    needs: build
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '24']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          merge-multiple: true
+          path: nodejs/incoming
+          digest-mismatch: error
+      - name: Check archive rejection and CLI invocation
+        run: node --test nodejs/packaging/verify.test.mjs
+      - name: Verify digest, offline install and Profile 1
+        shell: bash
+        env:
+          ARCHIVE: ${{ needs.build.outputs.filename }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: npm --prefix nodejs run test:packed -- "./incoming/$ARCHIVE" --sha256 "$SHA256"

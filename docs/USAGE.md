@@ -59,6 +59,18 @@ fn main() -> Result<(), Error> {
 
 ## Node.js
 
+For prebuilt archives, match the filename to the OS, Node CPU and Linux libc. Install in the consuming app with npm. For source development, the local directory workflow below is also available. [Archive installation and verification](NODE-DISTRIBUTION.md)
+
+配布済みアーカイブを使う場合は、OS・Node.jsのCPU・Linuxのlibcに合うファイルを選び、利用側でnpmインストールします。ソース開発時は以下のローカルビルドも使えます。[配布物の導入と検証](NODE-DISTRIBUTION.md)
+
+使用预编译归档时，请按系统、Node.js 的 CPU 架构及 Linux 的 libc 选择文件，并在使用方项目中通过 npm 安装。源码开发也可使用下方的本地目录方式。[归档安装与验证](NODE-DISTRIBUTION.md)
+
+The Linux arm64 and x64 binaries built on Debian 12 require glibc symbols through 2.34. The verification matrix records the environments actually tested. [Tested targets](ROADMAP.md)
+
+Debian 12で作成したLinux arm64・x64版はglibc 2.34のシンボルを使用します。検証した環境は[ロードマップ](ROADMAP.md)に記載しています。
+
+在 Debian 12 上构建的 Linux arm64 和 x64 归档需要 glibc 2.34 的符号。已测试的环境见[路线图](ROADMAP.md)。
+
 Build once for the target OS and CPU with the Rust prerequisites above. In the consuming app, install the built local directory. Node-API 8, Node.js 20+ and CommonJS or ESM are supported by the package interface. TypeScript consumers use the supplied declarations with their project's Node types. The methods are synchronous. Use a worker thread for latency-sensitive servers.  
 配布先のOS・CPUごとにビルドし、利用側でビルド済みディレクトリをインストールします。TypeScriptではプロジェクトのNode型定義と同梱の型宣言を利用できます。暗号APIは同期処理なので、サーバーの応答遅延を避けたい場合はワーカースレッドで呼び出します。  
 请针对目标系统和 CPU 编译，在使用方应用中安装编译后的本地目录。TypeScript 可使用项目中的 Node 类型和随附的类型声明。加密接口是同步的；对延迟敏感的服务可在工作线程中调用。
@@ -121,7 +133,7 @@ The sample generates session keys. For persistent identities, restore both seeds
   "windows": ["main"],
   "permissions": [
     "pqc-kit:allow-public-keys", "pqc-kit:allow-seal", "pqc-kit:allow-open",
-    "pqc-kit:allow-sign", "pqc-kit:allow-verify", "core:resources:allow-close"
+    "pqc-kit:allow-sign", "pqc-kit:allow-verify", "pqc-kit:allow-release"
   ]
 }
 ```
@@ -143,9 +155,15 @@ try {
   docs.push(opened);
   // A native host command can use document(&webview, opened.rid) to access the bytes.
 } finally {
-  await Promise.all(docs.map(doc => doc.close()));
+  await Promise.all(docs.map(doc => doc.release()));
 }
 ```
+
+Call `release()` once for each document handle. The plugin removes that handle from the calling WebView. Another panel with its own handle to the same document can continue using it. Existing applications using the inherited `close()` can keep their `core:resources:allow-close` permission.
+
+文書ハンドルごとに一度 `release()` を呼びます。呼び出し元のWebViewからそのハンドルが取り除かれ、同じ文書に別のハンドルを持つパネルは処理を続けられます。従来の `close()` を使うアプリでは、引き続き `core:resources:allow-close` 権限を使用できます。
+
+每个文档句柄调用一次 `release()`。插件从调用方 WebView 移除该句柄，持有同一文档其他句柄的面板仍可使用文档。现有应用若继续调用继承的 `close()`，可保留 `core:resources:allow-close` 权限。
 
 ## Key storage · 鍵の保管 · 密钥存储
 
@@ -159,13 +177,59 @@ Use `export_seed` / `exportSeed()` only to transfer a private key to protected s
 cargo test --locked -p pqc-kit -p tauri-plugin-pqc-kit
 npm --prefix nodejs run build
 npm --prefix nodejs test
-swift test --package-path swift
+node tests/profile1-reference.mjs swift/Tests/PQCKitTests/XWing/test-vectors.json
 node tests/interop.mjs
 ```
 
-Run the final two commands on macOS 26+ with Xcode 26+ installed. The final command runs Swift tests with freshly generated Node.js inputs and checks the returned artifacts in Node.js.  
-最後の2コマンドにはmacOS 26以降とXcode 26以降が必要です。最後のコマンドは新しく生成したNode.jsのテスト入力をSwiftに渡し、Swiftから返った暗号文と署名をNode.jsで検証します。  
-最后两条命令需要 macOS 26 及以上和 Xcode 26 及以上。最后一条命令用 Node.js 新生成的输入运行 Swift 测试，并在 Node.js 中验证 Swift 返回的密文和签名。
+The reference check needs OpenSSL 3.5+ on PATH. Run the exchange on macOS 26+ with Xcode 26+. It runs the full Swift test suite, then Node decrypts and verifies a distinct reply from Swift. For Swift-only development, use `swift test --package-path swift` (the Node exchange is skipped).
+
+固定データの再現にはPATH上のOpenSSL 3.5以降が必要です。双方向テストはmacOS 26以降・Xcode 26以降で実行します。Swiftの全テストを実行した後、Node.jsが往路とは異なる返信を復号し、Swiftの署名を検証します。Swift単体で開発する場合は `swift test --package-path swift` で実行でき、Node.jsとの交換はスキップされます。
+
+复现固定数据需要 PATH 中的 OpenSSL 3.5 或更高版本。在 macOS 26 及以上并安装 Xcode 26 及以上的环境中运行双向测试。运行全部 Swift 测试后，Node.js 解密内容与请求不同的回复，并验证 Swift 的签名。单独开发 Swift 时可运行 `swift test --package-path swift`，此时会跳过与 Node.js 的交换。
+
+### Linux Tauri WebView
+
+```sh
+bash tests/tauri-webview/run-linux.sh
+```
+
+Run on Linux with Rust, Node.js/npm, CMake, WebKitGTK 4.1 development files, D-Bus, Xvfb, xauth and GNU timeout. The test builds a local Tauri app and loads the package’s JavaScript API in WebKitGTK. It checks signatures on a decrypted document and on plaintext recovered from an archived Profile 1 envelope, then releases the handles and checks that each one is rejected. A successful run prints `PQC WebView checks passed`.
+
+LinuxでRust、Node.js・npm、CMake、WebKitGTK 4.1の開発パッケージ、D-Bus、Xvfb、xauth、GNU timeoutを用意して実行します。テスト用のTauriアプリが実際のWebKitGTKでパッケージのJavaScript APIを読み込みます。新旧の受信鍵で復号した文書の署名と、解放した各ハンドルが拒否されることを確認します。成功時は `PQC WebView checks passed` と表示します。
+
+在 Linux 上安装 Rust、Node.js/npm、CMake、WebKitGTK 4.1 开发包、D-Bus、Xvfb、xauth 和 GNU timeout 后运行。测试用 Tauri 应用在真实 WebKitGTK 中加载软件包的 JavaScript API，验证用新旧接收密钥解密所得文档的签名，随后释放所有句柄并确认它们无法再使用。成功时输出 `PQC WebView checks passed`。
+
+[Linux dependencies and CI · Linux依存関係とCI · Linux 依赖和 CI](../.github/workflows/linux-webview.yml)
+
+### macOS CI
+
+**macOS crypto interoperability** runs on relevant pull requests, changes to `main`, manual dispatch and Mondays at 03:23 UTC. The weekly run picks up changes to the hosted image’s default Xcode, SDK and CryptoKit runtime. The job logs their versions, reproduces all seven fixtures, and tests Rust, Node.js and Swift. Check the version step when comparing results between runs.
+
+**macOS crypto interoperability** は対象ファイルのプルリクエストと `main` への変更、手動実行、毎週月曜12時23分（日本時間）に動作します。週次実行でランナーの標準Xcode・SDK・CryptoKitランタイムの更新も検知できます。各実行ではOSとツールの版を記録し、固定データ7件を再現してRust・Node.js・Swiftを検証します。結果が変わった場合は実行ログのバージョン情報を比較してください。
+
+**macOS crypto interoperability** 会在相关拉取请求、`main` 上的相关更改、手动触发及每周一北京时间11时23分运行。即使仓库没有更新，每周运行也能覆盖托管环境默认 Xcode、SDK 和 CryptoKit 运行时的变动。作业记录系统与工具版本，复现七个固定文件，并测试 Rust、Node.js 和 Swift。比较不同运行的结果时，可查阅版本记录。
+
+[Workflow · ワークフロー · 工作流](../.github/workflows/macos-interop.yml)
+
+### iOS 26 Simulator
+
+```sh
+python3 tests/ios-simulator.py
+```
+
+On a Mac with Xcode and an available iOS 26 iPhone simulator, this command runs the four Swift regression tests on the oldest and newest installed iOS 26 runtimes with an available iPhone. A single eligible runtime runs once. The command reads each Xcode result bundle to check the device, OS and passing test names for encryption, signatures, archived Profile 1 decryption after key rotation, and the three X-Wing vectors. Use `--results-dir PATH` to keep the bundles in a new subdirectory on each run. The macOS exchange test runs separately.
+
+Xcodeと利用可能なiOS 26のiPhoneシミュレータがあるMacで実行します。対象となる最古・最新のランタイムでSwiftの4テストを実行し、対象が1版なら1回だけ実行します。Xcodeの結果から端末・OS・各テストの合格を照合します。対象は暗号化、署名、鍵更新後のProfile 1固定暗号文の復号、X-Wingの既知解3組です。`--results-dir PATH` を付けると実行ごとのサブディレクトリに結果を保存できます。Node.jsとの双方向交換はmacOSで実行します。
+
+在安装了 Xcode 且有可用 iOS 26 iPhone 模拟器的 Mac 上运行。命令在符合条件的最早和最新运行时上执行四项 Swift 测试，只有一个版本时运行一次。它从 Xcode 结果包核对设备、系统版本和各项通过记录，覆盖加密、签名、密钥轮换后的 Profile 1 历史密文解密以及三组 X-Wing 已知答案。使用 `--results-dir PATH` 可将每次运行的结果保存在独立子目录中。与 Node.js 的双向交换在 macOS 上单独运行。
+
+**iOS 26 crypto regression** runs on relevant pull requests and pushes to `main`, on manual dispatch, and on Mondays at 03:37 UTC. Failed runs retain available result bundles for seven days.
+
+**iOS 26 crypto regression** は対象ファイルのプルリクエストと `main` への変更、手動実行、毎週月曜12時37分（日本時間）に動作します。失敗時に生成済みの結果バンドルを7日間保存します。
+
+**iOS 26 crypto regression** 在相关拉取请求、向 `main` 推送相关改动、手动触发和每周一北京时间11时37分运行。若运行失败，已生成的结果包保留七天。
+
+[Workflow · ワークフロー · 工作流](../.github/workflows/ios-simulator.yml)
 
 ## Recipient rotation · 受信鍵の更新 · 接收密钥轮换
 

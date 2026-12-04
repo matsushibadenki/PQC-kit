@@ -1,6 +1,10 @@
 import { invoke, Resource } from '@tauri-apps/api/core';
 
 export class PQCDocument extends Resource {
+  release() {
+    return invoke('plugin:pqc-kit|release', { id: this.rid });
+  }
+
   async seal(publicKey) {
     const id = await invoke('plugin:pqc-kit|seal', { id: this.rid, publicKey: Array.from(publicKey) });
     return new PQCDocument(id);

@@ -26,7 +26,7 @@ fn invoke(view: &WebviewWindow<MockRuntime>, name: &str, args: Value) -> Result<
 #[test]
 fn exchange_by_document_handle() {
     let mut context = mock_context(noop_assets());
-    for name in ["public_keys", "seal", "open", "sign", "verify"] {
+    for name in ["public_keys", "seal", "open", "sign", "verify", "release"] {
         context
             .runtime_authority_mut()
             .__allow_command(format!("plugin:pqc-kit|{name}"), Default::default());
@@ -84,6 +84,18 @@ fn exchange_by_document_handle() {
         .build()
         .unwrap();
     assert!(invoke(&second, "sign", json!({"id": id})).is_err());
-    view.as_ref().resources_table().close(id).unwrap();
+    assert!(invoke(&second, "release", json!({"id": id})).is_err());
+    let shared = attach(second.as_ref(), document(view.as_ref(), id).unwrap());
+    struct Other;
+    impl tauri::Resource for Other {}
+    let other = view.as_ref().resources_table().add(Other);
+    assert!(invoke(&view, "release", json!({"id": other})).is_err());
+    assert!(view.as_ref().resources_table().get::<Other>(other).is_ok());
+    invoke(&view, "release", json!({"id": id})).unwrap();
+    assert!(invoke(&view, "release", json!({"id": id})).is_err());
     assert!(invoke(&view, "sign", json!({"id": id})).is_err());
+    assert_eq!(
+        document(second.as_ref(), shared).unwrap().bytes(),
+        b"document"
+    );
 }

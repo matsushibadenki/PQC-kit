@@ -1,0 +1,42 @@
+name: iOS 26 crypto regression
+
+on:
+  pull_request:
+    paths: &ios_paths
+      - '.github/workflows/ios-simulator.yml'
+      - '.gitattributes'
+      - 'swift/**'
+      - 'tests/ios-simulator.py'
+  push:
+    branches: [main]
+    paths: *ios_paths
+  schedule:
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record simulator SDK and runtimes
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+      - name: Test CryptoKit on iOS 26
+        run: python3 tests/ios-simulator.py --results-dir "$RUNNER_TEMP/pqc-ios"
+      - name: Preserve test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pqc-ios/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,21 @@
+[package]
+name = "pqc-webview-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "pqc-webview-test"
+path = "main.rs"
+required-features = ["webview"]
+test = false
+
+[features]
+webview = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-pqc-kit"]
+
+[dependencies]
+tauri = { version = "2", default-features = false, features = ["wry", "x11", "custom-protocol"], optional = true }
+tauri-plugin-pqc-kit = { path = "../../tauri2", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }

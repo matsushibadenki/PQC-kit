@@ -30,6 +30,16 @@ pub fn document<R: Runtime>(view: &Webview<R>, id: ResourceId) -> Result<Arc<Doc
         .map_err(|_| "unknown document".to_owned())
 }
 
+#[tauri::command]
+fn release<R: Runtime>(webview: Webview<R>, id: ResourceId) -> Result<(), String> {
+    let document = webview
+        .resources_table()
+        .take::<Document>(id)
+        .map_err(|_| "unknown document".to_owned())?;
+    drop(document);
+    Ok(())
+}
+
 struct Keys {
     recipient: RecipientKeyring,
     signer: Signer,
@@ -123,7 +133,8 @@ pub fn init_with_keyring<R: Runtime>(
             seal,
             open,
             sign,
-            verify
+            verify,
+            release
         ])
         .build()
 }

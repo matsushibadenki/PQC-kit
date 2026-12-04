@@ -1,0 +1,64 @@
+name: macOS crypto interoperability
+
+on:
+  pull_request:
+    paths: &interop_paths
+      - '.github/workflows/macos-interop.yml'
+      - '.gitattributes'
+      - '.cargo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust/**'
+      - 'swift/**'
+      - 'nodejs/**'
+      - 'tests/**'
+      - 'tauri2/Cargo.toml'
+  push:
+    branches: [main]
+    paths: *interop_paths
+  schedule:
+    # Catch changes in the runner's default Xcode and CryptoKit runtime.
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  interop:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install the Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Record provider and SDK versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          rustc --version
+          node --version
+          cargo tree --locked -p pqc-kit --depth 1
+      - name: Reproduce the seven Profile 1 fixtures
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          openssl version
+          node tests/profile1-reference.mjs swift/Tests/PQCKitTests/XWing/test-vectors.json
+      - name: Test Rust X-Wing vectors and envelopes
+        run: cargo test --locked -p pqc-kit
+      - name: Build the Node addon and test its public API
+        run: |
+          npm --prefix nodejs run build
+          npm --prefix nodejs test
+      - name: Test Swift X-Wing vectors and exchange with Node
+        run: node tests/interop.mjs
