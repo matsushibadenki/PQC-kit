@@ -187,6 +187,34 @@ The reference check needs OpenSSL 3.5+ on PATH. Run the exchange on macOS 26+ wi
 
 复现固定数据需要 PATH 中的 OpenSSL 3.5 或更高版本。在 macOS 26 及以上并安装 Xcode 26 及以上的环境中运行双向测试。运行全部 Swift 测试后，Node.js 解密内容与请求不同的回复，并验证 Swift 的签名。单独开发 Swift 时可运行 `swift test --package-path swift`，此时会跳过与 Node.js 的交换。
 
+### Tauri panel isolation · パネル間の文書分離 · 面板间文档隔离
+
+The desktop test gives both WebViews the same PQC permissions. A panel can use and release its own handle to a shared document. All five document commands reject the other panel’s handle with `unknown document`.
+
+The test closes `peer` while its plaintext and envelope handles are still live. It waits for Tauri’s `Destroyed` event, then recreates the panel with the same label and configuration. The new WebView must reject both old handles and accept a newly attached document. The surviving `main` panel verifies the same signature with its original handle both while `peer` is closed and after it reopens.
+
+デスクトップテストでは両方のWebViewに同じPQC権限を付与します。各パネルは明示的に共有された文書を自分のハンドルで操作・解放でき、別パネルのハンドルを使った5つの文書操作はすべて `unknown document` で拒否されます。
+
+平文と暗号文のハンドルが有効な状態で `peer` を閉じます。Tauriの `Destroyed` 通知を待って同じラベル・設定で再作成し、新しいWebViewが両方の旧ハンドルを拒否すること、新しく付与したハンドルを使えることを確認します。開いたままの `main` は、相手が閉じている間と再作成後の両方で、元のハンドルを使って同じ署名を検証します。
+
+桌面测试为两个 WebView 授予相同的 PQC 权限。每个面板都可以用自己的句柄操作和释放显式共享的文档。使用另一面板的句柄执行五种文档操作时，均须返回 `unknown document`。
+
+测试在明文和密文句柄仍然有效时关闭 `peer`，等待 Tauri 发出 `Destroyed` 事件，再使用相同的标签和配置重建面板。新的 WebView 必须拒绝两个旧句柄，并能使用新授予的文档句柄。始终打开的 `main` 面板在对方面板关闭期间及重建后，都用原句柄验证同一个签名。
+
+The in-flight test uses the real `PQCDocument.open()` command. The test host pauses its Rust task after the first poll, closes the panel and resumes the task after the replacement starts observing IPC callbacks. It waits for the original responder to return a document handle and for a JavaScript round trip on the replacement. The replacement must observe its own reply, neither callback of the old request, and no entry for the old result in its resource table.
+
+処理中のテストでは実際の `PQCDocument.open()` を使います。テストホストはRustが復号タスクを最初に実行したところでタスクを一時停止し、パネルを閉じます。新しいWebViewがIPCコールバックの観測を始めてから処理を再開し、元の応答処理の完了と新しい画面でのJavaScriptの往復を待ちます。新しい画面が自分宛ての応答を受け取り、旧要求の成功・失敗コールバックを受け取らず、旧結果の文書ハンドルも持たないことを確かめます。
+
+测试通过真实的 `PQCDocument.open()` 发起解密。在 Rust 首次轮询该任务后，测试宿主暂停任务并关闭面板。新 WebView 开始观察 IPC 回调后，宿主恢复任务，等待原应答完成以及新视图中的一次 JavaScript 往返。新视图必须收到自己的应答，原请求的成功和失败回调均不得触发，旧结果的文档句柄也不得出现在新视图的资源表中。
+
+**macOS · WKWebView**
+
+```sh
+npm --prefix tests/tauri-webview ci --no-audit --no-fund
+npm --prefix tests/tauri-webview run build
+node tests/tauri-webview/run-host.mjs
+```
+
 ### Linux Tauri WebView
 
 ```sh

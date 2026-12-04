@@ -6,6 +6,37 @@ Swiftで暗号化したメッセージをNode.jsで復号したり、Rustで署�
 
 受信鍵を更新するときは、キーリングから現行の公開鍵を配布し、保管した旧鍵で過去の暗号文も開けます。
 
+## パッケージの仕組み
+
+```mermaid
+flowchart TD
+    Swift["Swift · PQCKit"] --> Apple["Apple CryptoKit"]
+    Node["Node.js<br/>Node-API"] --> Rust["Rust · pqc-kit"]
+    App["Rust API"] --> Rust
+    View["Tauri 2 WebView"] -->|"コマンドと文書ハンドル"| Plugin["Rust プラグイン<br/>文書と鍵を保持"]
+    Plugin -->|"呼び出し元への応答"| View
+    Plugin --> Rust
+    Apple --> Format["Profile 1<br/>暗号文と分離署名"]
+    Rust --> Format
+```
+
+### Tauriのパネルを開き直したとき
+
+```mermaid
+sequenceDiagram
+    participant A as 元のパネル
+    participant R as Rustホスト
+    participant B as 再作成したパネル
+    A->>R: 暗号文の復号を要求
+    Note over A: ウインドウを閉じる
+    Note over B: 同じラベルの新しいWebView
+    Note over R: 元のIPC要求への応答を完了
+    B->>R: 新しい文書ハンドルで署名を要求
+    R-->>B: この要求に対する署名
+```
+
+## パッケージの導入
+
 | パッケージ | 導入方法 |
 | --- | --- |
 | [Swift](swift/) | iOS 26以降・macOS 26以降のターゲットにローカルSwiftパッケージを追加します。暗号処理はCryptoKitが担当します。 |

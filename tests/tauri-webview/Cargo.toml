@@ -11,11 +11,14 @@ required-features = ["webview"]
 test = false
 
 [features]
-webview = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-pqc-kit"]
+webview = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-pqc-kit", "dep:tokio", "dep:tracing", "dep:tracing-subscriber"]
 
 [dependencies]
-tauri = { version = "2", default-features = false, features = ["wry", "x11", "custom-protocol"], optional = true }
-tauri-plugin-pqc-kit = { path = "../../tauri2", optional = true }
+tracing = { version = "0.1", default-features = false, optional = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"], optional = true }
+tokio = { version = "1", features = ["sync"], optional = true }
+tauri = { version = "2", default-features = false, features = ["wry", "x11", "custom-protocol", "tracing"], optional = true }
+tauri-plugin-pqc-kit = { path = "../../tauri2", features = ["tracing"], optional = true }
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true }

@@ -41,5 +41,9 @@ if (isEntryPoint(import.meta.url)) {
     throw new Error('Usage: npm run test:packed -- /path/to/package.tgz [--sha256 HEX]');
   }
   verifyArchive(archive, digest);
+  if (process.env.PQC_CHECK_RECEIPT) {
+    const { recordConsumer } = await import('./candidate.mjs');
+    recordConsumer(archive, digest, process.env.PQC_ARTIFACT_ID, process.env.PQC_CHECK_RECEIPT);
+  }
   console.log('Clean install and cryptographic checks passed.');
 }

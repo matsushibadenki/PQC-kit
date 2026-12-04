@@ -12,7 +12,7 @@ on:
       - 'swift/**'
       - 'nodejs/**'
       - 'tests/**'
-      - 'tauri2/Cargo.toml'
+      - 'tauri2/**'
   push:
     branches: [main]
     paths: *interop_paths
@@ -20,6 +20,7 @@ on:
     # Catch changes in the runner's default Xcode and CryptoKit runtime.
     - cron: '23 3 * * 1'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -62,3 +63,9 @@ jobs:
           npm --prefix nodejs test
       - name: Test Swift X-Wing vectors and exchange with Node
         run: node tests/interop.mjs
+      - name: Check document handle isolation in two WKWebViews
+        working-directory: tests/tauri-webview
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          node run-host.mjs

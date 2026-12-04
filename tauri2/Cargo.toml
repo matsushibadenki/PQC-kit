@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 links = "tauri-plugin-pqc-kit"
+[features]
+tracing = ["tauri/tracing", "dep:tracing"]
+
 [dependencies]
+tracing = { version = "0.1", default-features = false, optional = true }
 tauri = { version = "2", default-features = false }
 pqc-kit = { path = "../rust" }
 

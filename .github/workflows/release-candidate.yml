@@ -1,0 +1,49 @@
+name: Release candidate verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    uses: ./.github/workflows/node-native.yml
+    with:
+      release_candidate: true
+  macos:
+    uses: ./.github/workflows/macos-interop.yml
+  ios:
+    uses: ./.github/workflows/ios-simulator.yml
+  linux-webview:
+    uses: ./.github/workflows/linux-webview.yml
+  windows-webview:
+    uses: ./.github/workflows/windows-webview.yml
+
+  record:
+    name: Assemble verification record
+    needs: [packages, macos, ios, linux-webview, windows-webview]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pqc-check-*
+          path: receipts
+          digest-mismatch: error
+      - name: Check completeness and write archive checksums
+        env:
+          PQC_JOB_RESULTS: ${{ toJSON(needs) }}
+        run: node nodejs/packaging/candidate.mjs receipts verification
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-verification-${{ github.sha }}-${{ github.run_attempt }}
+          path: verification/
+          if-no-files-found: error

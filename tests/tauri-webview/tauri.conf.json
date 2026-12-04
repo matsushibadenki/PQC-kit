@@ -4,11 +4,14 @@
   "identifier": "test.pqc.webview",
   "build": { "frontendDist": "web" },
   "app": {
-    "windows": [{ "label": "main", "title": "PQC WebView test" }],
+    "windows": [
+      { "label": "main", "title": "PQC document owner" },
+      { "label": "peer", "title": "PQC second panel" }
+    ],
     "security": {
       "capabilities": [{
-        "identifier": "test-main",
-        "windows": ["main"],
+        "identifier": "test-panels",
+        "windows": ["main", "peer"],
         "permissions": [
           "pqc-kit:allow-public-keys", "pqc-kit:allow-seal", "pqc-kit:allow-open",
           "pqc-kit:allow-sign", "pqc-kit:allow-verify", "pqc-kit:allow-release"

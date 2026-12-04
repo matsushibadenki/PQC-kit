@@ -3,6 +3,9 @@ name: Build and verify a Node archive
 on:
   workflow_call:
     inputs:
+      record_checks:
+        type: boolean
+        default: false
       runner:
         required: true
         type: string
@@ -78,6 +81,16 @@ jobs:
       - name: Verify digest, offline install and Profile 1
         shell: bash
         env:
+          PQC_CHECK_RECEIPT: ${{ inputs.record_checks && format('{0}/receipt.json', runner.temp) || '' }}
+          PQC_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
           ARCHIVE: ${{ needs.build.outputs.filename }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: npm --prefix nodejs run test:packed -- "./incoming/$ARCHIVE" --sha256 "$SHA256"
+      - name: Save the successful consumer check
+        if: inputs.record_checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-check-${{ inputs.target }}-node${{ matrix.node }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
+          overwrite: true

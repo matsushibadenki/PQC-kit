@@ -63,3 +63,21 @@ To repeat the digest check locally, append `--sha256` and the build log’s 64-d
 ローカルで同じ照合を行う場合は、`test:packed` のアーカイブ引数の後に `--sha256` とビルドログの64桁の16進数を指定します。
 
 要在本地重复校验，请在 `test:packed` 的归档参数后添加 `--sha256` 和构建日志中的64位十六进制摘要。
+
+## Release candidates · リリース候補の照合 · 候选版本校验
+
+In Actions, run **Release candidate verification** on the candidate branch or tag. It tests five native archives with Node.js 20 and 24, runs the macOS interoperability and iOS simulator suites, and exercises the Linux and Windows WebViews. When all checks pass, download `pqc-verification-<commit>-<attempt>`. Compare the full commit in `verification.json` with your intended revision. Each archive entry links to the tested artifact and records the SHA-256 of its `.tgz`, both Node versions and their workflow attempts.
+
+Actionsで候補のブランチまたはタグを選び、**Release candidate verification** を実行します。5種類の配布物をNode.js 20・24で検証し、macOSの相互運用、iOSシミュレータ、Linux・WindowsのWebViewテストも実行します。全項目の合格後に `pqc-verification-<commit>-<attempt>` を取得し、`verification.json` のコミット全文が対象のリビジョンと一致することを確認してください。配布物ごとに、取得先、`.tgz` のSHA-256、テストに使ったNode.jsのバージョンと実行履歴へのリンクが記録されます。
+
+在 Actions 中选择候选分支或标签，运行 **Release candidate verification**。工作流使用 Node.js 20 和 24 测试五种原生归档，同时运行 macOS 互操作测试、iOS 模拟器测试以及 Linux 和 Windows WebView 测试。全部通过后，下载 `pqc-verification-<commit>-<attempt>`，核对 `verification.json` 中的完整提交哈希。每个归档条目都包含下载链接、`.tgz` 的 SHA-256、两个 Node.js 版本及对应的运行记录链接。
+
+Extract the five `.tgz` files from the linked artifacts into the directory containing `SHA256SUMS` and run the command below. For one archive, use `test:packed` on its target platform with the digest from the record. Save the record and archives before the CI artifacts expire.
+
+各リンクから取り出した5個の `.tgz` を `SHA256SUMS` と同じディレクトリに置き、次のコマンドで照合します。1件だけ確認する場合は、対象環境で記録のダイジェストを指定して `test:packed` を実行できます。CIの保存期限までに記録と配布物を保管してください。
+
+将五个链接中的 `.tgz` 文件解压到 `SHA256SUMS` 所在目录，执行以下命令。若只验证一个归档，可在对应平台使用记录中的摘要运行 `test:packed`。请在 CI 制品过期前保存记录和归档。
+
+```sh
+shasum -a 256 -c SHA256SUMS
+```

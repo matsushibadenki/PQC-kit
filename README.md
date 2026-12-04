@@ -6,6 +6,37 @@ Encrypt a message for a recipient or verify who signed it from Swift, Node.js, R
 
 A recipient keyring publishes the current public key and opens messages for retained keys after rotation.
 
+## How the packages fit together
+
+```mermaid
+flowchart TD
+    Swift["Swift · PQCKit"] --> Apple["Apple CryptoKit"]
+    Node["Node.js<br/>Node-API"] --> Rust["Rust · pqc-kit"]
+    App["Rust API"] --> Rust
+    View["Tauri 2 WebView"] -->|"command + document handle"| Plugin["Rust plugin<br/>Documents and keys"]
+    Plugin -->|"reply to calling WebView"| View
+    Plugin --> Rust
+    Apple --> Format["Profile 1<br/>Envelopes and detached signatures"]
+    Rust --> Format
+```
+
+### Reopening a Tauri panel
+
+```mermaid
+sequenceDiagram
+    participant A as Original peer
+    participant R as Rust host
+    participant B as Replacement peer
+    A->>R: Open an envelope
+    Note over A: Window closes
+    Note over B: New WebView, same label
+    Note over R: Complete the original IPC request
+    B->>R: Sign with a fresh document handle
+    R-->>B: Signature for this request
+```
+
+## Package integration
+
 | Package | Integration |
 | --- | --- |
 | [Swift](swift/) | Add the local Swift package to an iOS 26+ or macOS 26+ target. CryptoKit handles all cryptography. |

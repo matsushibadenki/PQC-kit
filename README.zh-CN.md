@@ -6,6 +6,37 @@
 
 轮换接收密钥时，可通过密钥环发布当前公钥，同时用保留的旧密钥解密历史消息。
 
+## 软件包的工作原理
+
+```mermaid
+flowchart TD
+    Swift["Swift · PQCKit"] --> Apple["Apple CryptoKit"]
+    Node["Node.js<br/>Node-API"] --> Rust["Rust · pqc-kit"]
+    App["Rust API"] --> Rust
+    View["Tauri 2 WebView"] -->|"命令和文档句柄"| Plugin["Rust 插件<br/>保存文档和密钥"]
+    Plugin -->|"应答返回调用方"| View
+    Plugin --> Rust
+    Apple --> Format["Profile 1<br/>密文与分离式签名"]
+    Rust --> Format
+```
+
+### 重新打开 Tauri 面板
+
+```mermaid
+sequenceDiagram
+    participant A as 原面板
+    participant R as Rust 宿主
+    participant B as 重建后的面板
+    A->>R: 请求解密密文
+    Note over A: 窗口关闭
+    Note over B: 同一标签下的新 WebView
+    Note over R: 完成原 IPC 请求的应答
+    B->>R: 使用新的文档句柄请求签名
+    R-->>B: 本次请求的签名
+```
+
+## 软件包接入
+
 | 软件包 | 接入方式 |
 | --- | --- |
 | [Swift](swift/) | 将本地 Swift 软件包添加到 iOS 26 及以上或 macOS 26 及以上的目标，底层使用 CryptoKit。 |
