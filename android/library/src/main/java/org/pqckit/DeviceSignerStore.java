@@ -1,6 +1,10 @@
 package org.pqckit;
 
+import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
+import android.os.CancellationSignal;
+import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.system.ErrnoException;
@@ -24,6 +28,7 @@ import java.util.Arrays;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 
 /** App-private storage for enrolled device signers. Call the synchronous methods on a worker thread. */
@@ -34,10 +39,20 @@ public final class DeviceSignerStore {
     private static final int SEED_BYTES = 64;
     private static final int IV_BYTES = 12;
     private static final int TAG_BYTES = 16;
+    interface Respond {
+        byte[] sign(byte[] seed, byte[] challenge, String account, String audience) throws GeneralSecurityException;
+    }
+
     private final File directory;
+    private final Respond responder;
 
     public DeviceSignerStore(Context context) {
+        this(context, PqcKit::respond);
+    }
+
+    DeviceSignerStore(Context context, Respond responder) {
         directory = context.getNoBackupFilesDir();
+        this.responder = responder;
     }
 
     private static String alias(byte[] publicKey) throws GeneralSecurityException {
@@ -51,23 +66,39 @@ public final class DeviceSignerStore {
         return store;
     }
 
-    private static SecretKey newKey(String alias) throws GeneralSecurityException {
+    private static SecretKey newKey(String alias, boolean requireApproval) throws GeneralSecurityException {
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER);
-        generator.init(new KeyGenParameterSpec.Builder(alias,
+        KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias,
                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE);
+        if (requireApproval) {
+            if (Build.VERSION.SDK_INT < 30) throw new GeneralSecurityException("Android 11 required");
+            spec.setUserAuthenticationRequired(true).setUserAuthenticationParameters(0,
+                    KeyProperties.AUTH_DEVICE_CREDENTIAL | KeyProperties.AUTH_BIOMETRIC_STRONG);
+        }
+        generator.init(spec.build());
         return generator.generateKey();
     }
 
     /** Save a 64-byte signing seed and return the public key to register with the service. */
     public byte[] save(byte[] signerSeed) throws IOException, GeneralSecurityException {
+        return save(signerSeed, null);
+    }
+
+    /** Provision a login signer protected by per-operation device authentication (API 30+). */
+    public byte[] saveForLogin(byte[] signerSeed, Activity activity, String title, CancellationSignal cancellation)
+            throws IOException, GeneralSecurityException {
+        return save(signerSeed, new PerUseApproval(activity, title, cancellation));
+    }
+
+    private byte[] save(byte[] signerSeed, PerUseApproval approval) throws IOException, GeneralSecurityException {
         if (signerSeed.length != SEED_BYTES) throw new GeneralSecurityException("Invalid signing seed length");
         byte[] seed = signerSeed.clone();
         try {
             byte[] publicKey = PqcKit.signerPublicKey(seed);
             String alias = alias(publicKey);
-            withStoreLock(() -> saveLocked(seed, alias));
+            withStoreLock(() -> saveLocked(seed, alias, approval));
             return publicKey;
         } finally {
             Arrays.fill(seed, (byte) 0);
@@ -109,11 +140,12 @@ public final class DeviceSignerStore {
         }
     }
 
-    private void saveLocked(byte[] seed, String alias) throws IOException, GeneralSecurityException {
+    private void saveLocked(byte[] seed, String alias, PerUseApproval approval) throws IOException, GeneralSecurityException {
         File record = new File(directory, alias);
         Key key = keyStore().getKey(alias, null);
+        if (key != null && approval != null) requirePerUseKey(key);
         if (record.exists()) {
-            byte[] saved = decrypt(alias, key);
+            byte[] saved = decrypt(alias, key, approval);
             try {
                 if (!MessageDigest.isEqual(saved, seed)) throw new GeneralSecurityException("Stored signer mismatch");
             } finally {
@@ -124,7 +156,8 @@ public final class DeviceSignerStore {
 
         Cipher cipher = Cipher.getInstance(CIPHER);
         // A key can already exist if an earlier save stopped before publishing its record.
-        cipher.init(Cipher.ENCRYPT_MODE, key == null ? newKey(alias) : key);
+        cipher.init(Cipher.ENCRYPT_MODE, key == null ? newKey(alias, approval != null) : key);
+        if (approval != null) approval.authorize(cipher);
         cipher.updateAAD(alias.getBytes(StandardCharsets.US_ASCII));
         byte[] iv = cipher.getIV();
         byte[] encrypted = cipher.doFinal(seed);
@@ -140,7 +173,16 @@ public final class DeviceSignerStore {
         if (!staged.renameTo(record)) throw new IOException("Could not publish encrypted signer");
     }
 
-    private byte[] decrypt(String alias, Key key) throws IOException, GeneralSecurityException {
+    private static void requirePerUseKey(Key key) throws GeneralSecurityException {
+        if (!(key instanceof SecretKey)) throw new UnrecoverableKeyException("Missing login key");
+        KeyInfo info = (KeyInfo) SecretKeyFactory.getInstance(key.getAlgorithm(), PROVIDER)
+                .getKeySpec((SecretKey) key, KeyInfo.class);
+        if (!info.isUserAuthenticationRequired() || info.getUserAuthenticationValidityDurationSeconds() > 0) {
+            throw new GeneralSecurityException("Login requires an authentication-per-use wrapping key");
+        }
+    }
+
+    private byte[] decrypt(String alias, Key key, PerUseApproval approval) throws IOException, GeneralSecurityException {
         if (key == null) throw new UnrecoverableKeyException("Device signer wrapping key is missing");
         byte[] iv = new byte[IV_BYTES];
         byte[] encrypted = new byte[SEED_BYTES + TAG_BYTES];
@@ -151,6 +193,7 @@ public final class DeviceSignerStore {
         }
         Cipher cipher = Cipher.getInstance(CIPHER);
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BYTES * 8, iv));
+        if (approval != null) approval.authorize(cipher);
         cipher.updateAAD(alias.getBytes(StandardCharsets.US_ASCII));
         return cipher.doFinal(encrypted);
     }
@@ -158,10 +201,18 @@ public final class DeviceSignerStore {
     /** Restore the enrolled signer for one challenge and clear its temporary seed after use. */
     public byte[] respond(byte[] enrolledPublicKey, byte[] challengeJson, String account, String audience)
             throws IOException, GeneralSecurityException {
+        return respond(enrolledPublicKey, challengeJson, account, audience, null);
+    }
+
+    byte[] respond(byte[] enrolledPublicKey, byte[] challengeJson, String account, String audience,
+                   PerUseApproval approval) throws IOException, GeneralSecurityException {
         String alias = alias(enrolledPublicKey);
-        byte[] seed = decrypt(alias, keyStore().getKey(alias, null));
+        Key key = keyStore().getKey(alias, null);
+        if (approval != null) requirePerUseKey(key);
+        byte[] seed = decrypt(alias, key, approval);
         try {
-            return PqcKit.respond(seed, challengeJson, account, audience);
+            if (approval != null) approval.cancellation.throwIfCanceled();
+            return responder.sign(seed, challengeJson, account, audience);
         } finally {
             Arrays.fill(seed, (byte) 0);
         }

@@ -29,6 +29,9 @@ public final class PqcKit {
     public static native byte[] sign(byte[] signerSeed, byte[] message) throws GeneralSecurityException;
     public static native boolean verify(byte[] signerPublicKey, byte[] message, byte[] signature);
 
+    static native void validateLoginChallenge(byte[] challenge, byte[] keyId, String account, String audience)
+            throws GeneralSecurityException;
+
     /** Sign a v1 challenge using the enrolled device seed and trusted local account and audience. */
     public static native byte[] respond(byte[] signerSeed, byte[] challengeJson, String expectedAccount,
                                         String expectedAudience) throws GeneralSecurityException;

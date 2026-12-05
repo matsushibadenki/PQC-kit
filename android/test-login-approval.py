@@ -1,0 +1,156 @@
+"""Drive real OS prompts on an unlocked, disposable emulator with a known test PIN."""
+import argparse
+from collections import Counter
+from contextlib import ExitStack
+import http.client
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+from urllib.parse import urlsplit
+
+root = Path(__file__).resolve().parent.parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("serial", help="disposable emulator serial")
+args = parser.parse_args()
+if not re.fullmatch(r"emulator-\d+", args.serial):
+    parser.error("select a disposable Android emulator")
+pin = os.environ.get("PQC_TEST_AVD_PIN", "2468")
+if not re.fullmatch(r"[0-9]{4,16}", pin):
+    parser.error("expected numeric test PIN")
+sdk = os.environ.get("ANDROID_HOME")
+adb = [str(Path(sdk) / "platform-tools/adb") if sdk else "adb", "-s", args.serial]
+
+
+def device(*command):
+    return subprocess.check_output(adb + list(command), text=True, timeout=30).strip()
+
+
+def answer(step):
+    # Never send the test PIN to an application window. The OS owns the credential UI.
+    title = "Protect login key" if step == "enroll" else "Approve device login"
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        xml = device("exec-out", "uiautomator", "dump", "/dev/tty")
+        start, end = xml.find("<hierarchy"), xml.find("</hierarchy>")
+        if start >= 0 and end > start:
+            nodes = {n.get("resource-id"): n for n in ET.fromstring(xml[start:end + 12]).iter("node")
+                     if n.get("package") == "com.android.systemui"}
+            prefix = "com.android.systemui:id/"
+            label = nodes.get(prefix + "title")
+            if (label is not None and label.get("text") == title and prefix + "lockPassword" in nodes
+                    and prefix + "back_button" in nodes):
+                break
+        time.sleep(0.15)
+    else:
+        raise RuntimeError(f"Missing system credential prompt during {step}")
+    if step in ("cancel", "cancel_again"):
+        bounds = nodes[prefix + "back_button"].get("bounds")
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", bounds))
+        device("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    else:
+        device("shell", "input", "text", pin)
+        device("shell", "input", "keyevent", "ENTER")
+
+
+counts = Counter()
+
+
+class Relay(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # Tickets, proofs and bearer tokens are never logged.
+
+    def forward(self):
+        backend = http.client.HTTPConnection("127.0.0.1", self.server.backend_port, timeout=10)
+        try:
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            headers = {h: self.headers[h] for h in ("Content-Type", "Authorization") if h in self.headers}
+            backend.request(self.command, self.path, body=body, headers=headers)
+            response = backend.getresponse()
+            data = response.read()
+            counts[self.path, response.status] += 1
+            self.send_response(response.status)
+            for h in ("Content-Type", "x-login-attempt"):
+                if response.getheader(h):
+                    self.send_header(h, response.getheader(h))
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        finally:
+            backend.close()
+
+    do_POST = do_GET = forward
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+    process.wait(timeout=10)
+
+
+def check_counts(challenges, proofs):
+    expected = Counter({("/login/challenge", 200): challenges, ("/login/verify", 200): proofs, ("/me", 200): proofs})
+    if +counts != +expected:
+        raise RuntimeError(f"Unexpected Rust HTTP counts: {counts}")
+
+
+with ExitStack() as stack:
+    temp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+    record = temp / "enrolled.json"
+    record.write_text(json.dumps({"account": "android-login", "public_key":
+        (root / "swift/Tests/PQCKitTests/Profile1/signer.pub").read_bytes().hex()}))
+    relay = stack.enter_context(HTTPServer(("127.0.0.1", 0), Relay))
+    port = relay.server_port
+    origin = f"http://127.0.0.1:{port}"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PQC_LOGIN_")}
+    backend = subprocess.Popen([root / "target/debug/pqc-login", record], stdout=subprocess.PIPE, text=True,
+                               env=dict(env, PQC_LOGIN_PORT="0", PQC_LOGIN_AUDIENCE=origin))
+    stack.callback(stop, backend)
+    greeting = backend.stdout.readline().strip()
+    if not greeting.startswith("Listening on http://127.0.0.1:"):
+        raise RuntimeError("Rust login service did not start")
+    relay.backend_port = urlsplit(greeting.split()[-1]).port
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    stack.callback(relay.shutdown)
+    device("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}")
+    stack.callback(device, "reverse", "--remove", f"tcp:{port}")
+    for apk in ("debug/sample-debug.apk", "androidTest/debug/sample-debug-androidTest.apk"):
+        device("install", "-r", "-t", str(root / "android/sample/build/outputs/apk" / apk))
+    runner = subprocess.Popen(adb + ["shell", "am", "instrument", "-w", "-e", "loginOrigin", origin,
+        "org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation"], stdout=subprocess.PIPE, text=True)
+    stack.callback(device, "shell", "am", "force-stop", "org.pqckit.sample")
+    stack.callback(stop, runner)
+    lines = queue.Queue()
+
+    def read_lines():
+        for line in runner.stdout:
+            lines.put(line.strip())
+        lines.put(None)
+
+    threading.Thread(target=read_lines, daemon=True).start()
+    expected_steps = iter(["enroll", "cancel", "approve", "cancel_again"])
+    result = []
+    while (line := lines.get(timeout=45)) is not None:
+        result.append(line)
+        if line.startswith("INSTRUMENTATION_STATUS: login_step="):
+            step = line.split("=")[1]
+            if step != next(expected_steps):
+                raise RuntimeError("Unexpected prompt order")
+            if step == "approve":
+                check_counts(1, 0)
+            elif step == "cancel_again":
+                check_counts(2, 1)
+            print(f"System credential prompt: {step}", flush=True)
+            answer(step)
+    if (next(expected_steps, None) or "INSTRUMENTATION_RESULT: login_approval=passed" not in result
+            or "INSTRUMENTATION_CODE: -1" not in result or runner.wait() != 0):
+        raise RuntimeError("\n".join(result))
+    check_counts(3, 1)
+    print("3 challenges, 1 signing call, 1 verification, 1 Rust session accepted by /me.")

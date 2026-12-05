@@ -174,3 +174,28 @@ pub extern "system" fn Java_org_pqckit_PqcKit_respond(
         serde_json::to_vec(&response).map_err(|_| Error::Auth(AuthError::Unavailable))
     })
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqckit_PqcKit_validateLoginChallenge(
+    mut env: JNIEnv,
+    _: JClass,
+    json: JByteArray,
+    id: JByteArray,
+    account: JString,
+    audience: JString,
+) {
+    let mut check = || {
+        let challenge = Challenge::from_json(&bytes(&env, &json)?).map_err(Error::Auth)?;
+        if challenge.key_id.as_slice() != bytes(&env, &id)?.as_slice()
+            || challenge.account != identity(&mut env, &account)?
+            || challenge.audience != identity(&mut env, &audience)?
+        {
+            return Err(Error::Auth(AuthError::Rejected));
+        }
+        challenge.signing_bytes().map_err(Error::Auth)?;
+        Ok(())
+    };
+    if let Err(e) = check() {
+        raise(&mut env, e);
+    }
+}

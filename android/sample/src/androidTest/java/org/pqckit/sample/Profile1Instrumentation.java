@@ -33,7 +33,10 @@ public final class Profile1Instrumentation extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if (arguments.containsKey("live")) {
+            if (arguments.containsKey("loginOrigin")) {
+                org.pqckit.LoginApprovalCheck.run(this, arguments.getString("loginOrigin"), fixture("signer.seed"));
+                result.putString("login_approval", "passed");
+            } else if (arguments.containsKey("live")) {
                 checkDeviceLogin(result);
             } else {
                 checkProfile();

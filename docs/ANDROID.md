@@ -6,6 +6,50 @@ AARの `org.pqckit.PqcKit` からProfile 1の暗号化と署名を利用でき�
 
 AAR 通过 `org.pqckit.PqcKit` 提供 Profile 1 加密和签名接口，内含 `arm64-v8a` 架构的 Rust 核心，最低 Android API 级别为 24。Java 示例像独立应用一样直接使用发行版 AAR 文件。
 
+<a id="device-login"></a>
+## Device login · 端末鍵でのログイン · 设备密钥登录
+
+On Android 11 (API 30) and later, provision a dedicated login seed with `saveForLogin`. Register the returned public key with the Rust service. Each login binds Android’s strong biometric or screen-lock confirmation to one AES-GCM seed decryption. The client checks the account, service origin and enrolled key ID before showing the prompt. Cancellation raises `OperationCanceledException` before signing. For an existing key saved with `save`, provision a new protected signer and rotate the server registration before removing the old key.
+
+Android 11（API 30）以降では、`saveForLogin` でログイン専用のシードを保護し、返された公開鍵をRustサービスに登録します。ログインごとに、強い生体認証または画面ロックによる本人確認を、シードを復号する1回のAES-GCM操作に結び付けます。アカウント・サービスのオリジン・登録鍵IDを照合してからOSの確認画面を表示し、取消時は署名前に `OperationCanceledException` を返します。従来の `save` で保存した鍵を使っている場合は、新しい保護鍵を作り、サーバーの登録を切り替えてから旧鍵を削除してください。
+
+在 Android 11（API 30）及以上版本，使用 `saveForLogin` 保护登录专用种子，并向 Rust 服务登记返回的公钥。每次登录都将强生物识别或锁屏凭据验证绑定到一次 AES-GCM 种子解密操作。客户端先核对账户、服务源和已登记的密钥 ID，再显示系统提示。取消会在签名前抛出 `OperationCanceledException`。如果现有密钥通过 `save` 保存，请先配置新的受保护密钥，在服务器上轮换登记，再移除旧密钥。
+
+```java
+// Worker thread, foreground Activity. The host supplies localized prompt titles.
+DeviceSignerStore store = new DeviceSignerStore(activity);
+byte[] seed = PqcKit.newSignerSeed();
+byte[] publicKey;
+try {
+    publicKey = store.saveForLogin(seed, activity, enrollmentTitle, enrollmentCancellation);
+} finally {
+    Arrays.fill(seed, (byte) 0);
+}
+// After the operator enrolls publicKey, keep the public key, account and origin locally.
+KeystoreLoginClient client = new KeystoreLoginClient(store, account, URI.create(origin), publicKey);
+KeystoreLoginClient.Grant grant = client.login(activity, loginTitle, loginCancellation);
+```
+
+Declare `android.permission.INTERNET` in the host manifest. Supply a fresh `CancellationSignal` per call and cancel it if the activity abandons the operation. Use an HTTPS origin without a path. The debug sample also permits HTTP on `127.0.0.1` for emulator tests.
+
+ホストのマニフェストに `android.permission.INTERNET` を宣言します。呼び出しごとに新しい `CancellationSignal` を渡し、画面を離れて処理を中断するときに取り消します。オリジンにはパスを含まないHTTPS URLを指定してください。デバッグサンプルはエミュレータ検証用に `127.0.0.1` へのHTTPも許可します。
+
+请在宿主清单声明 `android.permission.INTERNET`。每次调用传入独立的 `CancellationSignal`，界面放弃该操作时取消。服务源使用不带路径的 HTTPS 地址。调试示例另外允许访问 `127.0.0.1` 的 HTTP 服务，以便在模拟器中验证。
+
+### Emulator verification · エミュレータ検証 · 模拟器验证
+
+Use an unlocked disposable API 36.1 arm64 emulator with a test PIN of `2468` and no enrolled biometrics. The runner operates Android’s own PIN dialog and counts the signing calls, verification requests and usable Rust sessions. Set `PQC_TEST_AVD_PIN` if this test emulator uses another PIN.
+
+テスト用PINを `2468` に設定し、生体情報を登録していない専用のAPI 36.1 arm64エミュレータをロック解除して実行します。テストはAndroidのPIN画面を操作し、署名回数・検証要求・利用できたRustセッションを確認します。専用エミュレータで別のPINを設定した場合は `PQC_TEST_AVD_PIN` を指定します。
+
+使用已解锁的专用 API 36.1 arm64 模拟器，设置测试 PIN `2468` 并保持生物识别未登记。测试操作 Android 系统 PIN 界面，并统计签名调用、验证请求和可用的 Rust 会话。如测试模拟器使用其他 PIN，请设置 `PQC_TEST_AVD_PIN`。
+
+```sh
+cargo build --locked -p pqc-login
+./android/gradlew -p android :sample:assembleDebug :sample:assembleDebugAndroidTest
+python3 android/test-login-approval.py emulator-5554
+```
+
 ## Build and install · ビルドと導入 · 构建与接入
 
 Use JDK 21, Python 3, rustup, and an Android SDK with platform 35, build-tools 35.0.0 and NDK 28.2.13676358. Set `JAVA_HOME` and `ANDROID_HOME`, and put rustup’s Cargo and rustc first on `PATH`. The native build script supports macOS and Linux hosts.
