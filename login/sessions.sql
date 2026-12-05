@@ -31,6 +31,28 @@ CREATE TABLE IF NOT EXISTS pqc_login.enrollments (
 CREATE INDEX IF NOT EXISTS sessions_device ON pqc_login.sessions (audience, account, key_id);
 CREATE INDEX IF NOT EXISTS attempts_device ON pqc_login.attempts (audience, account, key_id);
 
+-- Only committed operator changes belong in this journal. Keep credential data out of its schema.
+CREATE TABLE IF NOT EXISTS pqc_login.device_audit (
+    event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    actor name NOT NULL DEFAULT session_user,
+    audience text COLLATE "C" NOT NULL,
+    account text COLLATE "C" NOT NULL,
+    action text NOT NULL,
+    old_key_id bytea CHECK (octet_length(old_key_id) = 32),
+    new_key_id bytea CHECK (octet_length(new_key_id) = 32),
+    CHECK ((action = 'enroll' AND old_key_id IS NULL AND new_key_id IS NOT NULL)
+        OR (action = 'revoke' AND old_key_id IS NOT NULL AND new_key_id IS NULL)
+        OR (action = 'rotate' AND old_key_id IS NOT NULL AND new_key_id IS NOT NULL AND old_key_id <> new_key_id))
+);
+CREATE TABLE IF NOT EXISTS pqc_login.login_failures (
+    audience text COLLATE "C" NOT NULL,
+    account text COLLATE "C" NOT NULL,
+    consecutive integer NOT NULL CHECK (consecutive > 0),
+    last_failed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (audience, account)
+);
+
 -- Optional operator overrides. Login hosts only read the common policy.
 CREATE TABLE IF NOT EXISTS pqc_login.account_rate_policy (
     audience text COLLATE "C" PRIMARY KEY,

@@ -79,9 +79,36 @@ psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 \
   -c 'GRANT USAGE ON SCHEMA pqc_login TO login_host, login_operator' \
   -c 'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host' \
   -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON pqc_login.account_rate_windows TO login_host' \
+  -c 'GRANT SELECT, INSERT, UPDATE(consecutive, last_failed_at), DELETE ON pqc_login.login_failures TO login_host' \
+  -c 'GRANT INSERT(audience, account, action, old_key_id, new_key_id) ON pqc_login.device_audit TO login_operator' \
   -c 'GRANT SELECT ON pqc_login.enrollments, pqc_login.account_rate_policy TO login_host' \
   -c 'GRANT SELECT, INSERT, UPDATE(public_key), DELETE ON pqc_login.enrollments TO login_operator'
 ```
+
+### Device audit and failed logins · 端末鍵の監査と連続失敗 · 设备密钥审计与连续失败
+
+**English.** Each committed key change made with `pqc-login enroll`, `revoke` or `rotate` appends one row to `device_audit` in the same transaction. A rotation records both public key IDs. An unchanged registration, repeated revocation or rolled-back change adds no row. PostgreSQL supplies the timestamp and authenticated database login (`session_user`). Give each operator a distinct database login for individual attribution. Apply the schema and grants before replacing every operator CLI and HTTP host. Direct SQL edits and earlier versions bypass the CLI journal.
+
+**日本語。** `pqc-login enroll`・`revoke`・`rotate` で端末鍵の状態が変わると、同じトランザクションで `device_audit` に1件追記します。切り替えは新旧の公開鍵IDを1件に記録します。同じ登録・解除の繰り返しやロールバックでは記録が増えません。日時と操作元のDBログイン名（`session_user`）はPostgreSQLが設定します。個人単位で追跡する場合は操作者ごとにDBログインを分けてください。先にスキーマと権限を適用し、全管理CLIとHTTPホストを更新します。旧版や直接SQLによる鍵変更は、このCLIの監査対象外です。
+
+**简体中文。** 通过 `pqc-login enroll`、`revoke`、`rotate` 提交的每次密钥变更均在同一事务内向 `device_audit` 追加一条记录。轮换在同一条记录中保存新旧公钥 ID。重复登记、重复撤销及已回滚的变更不会增加记录。时间和经过认证的数据库登录名（`session_user`）由 PostgreSQL 填写。需要追踪个人时，请为每位操作者分配独立的数据库登录名。先应用表结构及授权，再更新所有管理 CLI 和 HTTP 主机。旧版或直接通过 SQL 修改密钥会绕过 CLI 审计。
+
+```sql
+SELECT event_id, occurred_at, actor, account, action,
+       encode(old_key_id, 'hex') AS old_id, encode(new_key_id, 'hex') AS new_id
+FROM pqc_login.device_audit
+WHERE audience = 'https://login.example.com'
+ORDER BY event_id DESC LIMIT 100;
+
+SELECT account, consecutive, last_failed_at
+FROM pqc_login.login_failures
+WHERE audience = 'https://login.example.com' AND consecutive >= 5
+ORDER BY consecutive DESC, last_failed_at DESC;
+```
+
+- Run these queries with a reporting role granted schema usage and SELECT on the two tables. All hosts increment one counter per audience and account for wrong nonces or invalid signatures on a live attempt. Unattributable requests, expired or consumed tickets, throttling and service errors do not increment it. The counter saturates at 2,147,483,647. Committing a new session clears only that account's streak. An empty result for the threshold query means no current streak reached the selected threshold.
+- 照会用ロールにはスキーマのUSAGEと上記2表のSELECTを付与します。全ホストがオリジン・アカウントごとに1つの件数を共有し、有効な試行に対するNonce不一致・署名不一致を加算します。帰属先不明の要求、期限切れ・消費済み試行、頻度制限、サービス障害は加算対象外です。件数は2,147,483,647で飽和し、セッション発行が確定すると対象アカウントの行を削除します。2つ目のSQLは現在5件以上連続しているアカウントを抽出します。
+- 为查询角色授予模式的 USAGE 和这两张表的 SELECT 权限。所有主机按受众和账户共享计数器，针对有效尝试的随机数不符或无效签名累计一次。无法归属的请求、已过期或已消耗的尝试、限流和服务故障均不计数。计数上限为 2,147,483,647，新会话提交时清除该账户的连续失败记录。第二个查询列出当前连续失败至少五次的账户。
 
 ### Login rate limits · ログインのレート制限 · 登录限流
 

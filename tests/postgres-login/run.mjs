@@ -133,6 +133,7 @@ async function race(attempt) {
   assert.equal(count(), before + 1);
 }
 
+const auditColumns = '(audience, account, action, old_key_id, new_key_id)';
 function operatorArgs(host, args, service) {
   return ['exec', '-T', '-e', 'PQC_LOGIN_DATABASE_URL=postgres://login_operator:isolated-test@db/postgres?sslmode=disable',
     '-e', 'PQC_LOGIN_AUDIENCE=' + service, host, 'pqc-login', ...args];
@@ -343,6 +344,85 @@ async function checkProxyRateLimit(otherDevice) {
   console.log('Proxy IP budget: both login routes returned 429 for one peer, a second peer was admitted, and login recovered after refill.');
 }
 
+async function checkAudit(neighbor) {
+  compose(['up', '-d', 'proxy']);
+  await ready('proxy');
+  const owner = 'audit-device';
+  const key = pqc.Signer.generate();
+  const replacement = pqc.Signer.generate();
+  const registering = ['enroll', await copyRecord(a, 'audit-device.json', key, owner)];
+  const oldId = operator(a, registering);
+  assert.equal(operator(a, registering), oldId);
+  const pending = await signedAttempt('proxy', key, owner);
+  const invalid = JSON.parse(pending.proof);
+  invalid.signature[6] ^= 1;
+  const bad = { ...pending, proof: JSON.stringify(invalid) };
+  const streak = () => Number(sql("SELECT consecutive FROM pqc_login.login_failures WHERE audience='" +
+    audience + "' AND account='audit-device'"));
+  const failures = await Promise.all([a, b, a, b].map(host => submit(host, bad)));
+  assert.deepEqual(failures.map(r => r.status), [401, 401, 401, 401]);
+  assert.equal(streak(), 4);
+  const wrongNonce = JSON.parse(pending.proof);
+  wrongNonce.nonce[0] ^= 1;
+  assert.equal((await submit('proxy', { ...pending, proof: JSON.stringify(wrongNonce) })).status, 401);
+  operator(b, ['enroll', await copyRecord(b, 'audit-neighbor.json', neighbor, 'audit-neighbor')]);
+  await issue(b, a, neighbor, 'audit-neighbor');
+  assert.equal((await submit(a, { ...bad, ticket: '00'.repeat(32) })).status, 401);
+  assert.equal((await challengeFor(b, key, 'unregistered')).status, 401);
+  assert.equal(streak(), 5);
+  assert.equal(sql("SELECT count(*) FROM pqc_login.login_failures WHERE account='unregistered'"), '0');
+  const aggregate = sql('SELECT row_to_json(f) FROM pqc_login.login_failures f');
+  compose(['restart', b]);
+  await ready(b);
+  sql('REVOKE INSERT ON pqc_login.sessions FROM login_host');
+  assert.equal((await submit(b, pending)).status, 503);
+  sql('GRANT INSERT ON pqc_login.sessions TO login_host');
+  assert.equal(streak(), 5);
+  const grant = await submit('proxy', pending);
+  assert.equal(grant.status, 200);
+  const token = (await grant.json()).access_token;
+  assert.deepEqual(await (await call('proxy', '/me', token)).json(), { account: owner });
+  assert.equal((await submit(a, bad)).status, 401);
+  assert.equal(streak(), 0);
+  const next = await signedAttempt(b, key, owner);
+  assert.equal((await submit(a, { ...next, proof: bad.proof })).status, 401);
+  assert.equal(streak(), 1);
+  const rotate = ['rotate', owner, oldId, await copyRecord(b, 'audit-next.json', replacement, owner)];
+  sql('REVOKE INSERT ' + auditColumns + ' ON pqc_login.device_audit FROM login_operator');
+  assert.throws(() => operator(b, rotate), /registry database operation failed \(SQLSTATE 42501\)/);
+  assert.equal((await call(a, '/me', token)).status, 200);
+  sql('GRANT INSERT ' + auditColumns + ' ON pqc_login.device_audit TO login_operator');
+  const newId = operator(b, rotate);
+  operator(a, ['revoke', owner, newId]);
+  operator(a, ['revoke', owner, newId]);
+  const events = sql("SELECT row_to_json(e) FROM pqc_login.device_audit e WHERE account='audit-device' ORDER BY event_id");
+  const rows = events.split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(r => [r.action, r.old_key_id?.slice(2), r.new_key_id?.slice(2)]), [
+    ['enroll', undefined, oldId], ['rotate', oldId, newId], ['revoke', newId, undefined],
+  ]);
+  assert.ok(rows.every(r => r.audience === audience && r.actor === 'login_operator' && Date.parse(r.occurred_at)));
+  assert.equal(sql("SELECT has_table_privilege('login_operator','pqc_login.device_audit','UPDATE') " +
+    "OR has_table_privilege('login_operator','pqc_login.device_audit','DELETE') " +
+    "OR has_any_column_privilege('login_host','pqc_login.device_audit','INSERT')"), 'f');
+
+  // Read stdout AND stderr, including DB error logs. Never print a sentinel on test failure.
+  const { stdout, stderr } = await promisify(execFile)('docker',
+    [...composeArgs, 'logs', '--no-color', a, b, 'proxy', 'db'], { env });
+  const logs = stdout + stderr;
+  for (const service of [a, b, 'proxy', 'db']) assert.ok(logs.includes(service + '-1'));
+  const captured = (logs + aggregate + sql('SELECT row_to_json(e) FROM pqc_login.device_audit e')).replace(/\s/g, '');
+  const forbidden = [pending.ticket, token, ...[pending.ticket, token].map(value =>
+    createHash('sha256').update(Buffer.from(value, 'hex')).digest('hex'))];
+  for (const bytes of [pending.challenge.nonce, JSON.parse(pending.proof).signature, invalid.signature]) {
+    for (const sample of [bytes, bytes.slice(0, 16), bytes.slice(-16)]) {
+      forbidden.push(sample.join(','), Buffer.from(sample).toString('hex'), Buffer.from(sample).toString('base64'));
+    }
+  }
+  forbidden.push('"access_token":', '"nonce":', '"signature":');
+  assert.ok(forbidden.every(value => !captured.includes(value)), 'Credential material present in audit or service logs');
+  console.log('Three committed key changes audited. Concurrent failures across hosts counted to five; only a committed login reset the streak. Credential sentinels absent from audit, host, proxy and DB logs.');
+}
+
 try {
   await writeFile(record, JSON.stringify({ account, public_key: signer.publicKey.toString('hex') }));
   compose(['build', a], { stdio: 'inherit' });
@@ -362,6 +442,8 @@ try {
   sql("CREATE ROLE login_host LOGIN PASSWORD 'isolated-test'; GRANT USAGE ON SCHEMA pqc_login TO login_host; " +
       "CREATE ROLE login_operator LOGIN PASSWORD 'isolated-test'; GRANT USAGE ON SCHEMA pqc_login TO login_operator; " +
       'GRANT SELECT, INSERT, UPDATE(public_key), DELETE ON pqc_login.enrollments TO login_operator; ' +
+      'GRANT INSERT ' + auditColumns + ' ON pqc_login.device_audit TO login_operator; ' +
+      'GRANT SELECT, INSERT, UPDATE(consecutive, last_failed_at), DELETE ON pqc_login.login_failures TO login_host; ' +
       'GRANT SELECT ON pqc_login.enrollments, pqc_login.account_rate_policy TO login_host; ' +
       'GRANT SELECT, INSERT, UPDATE, DELETE ON pqc_login.account_rate_windows TO login_host; ' +
       'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host;');
@@ -457,6 +539,7 @@ try {
   await checkConcurrentRotations();
   const neighbor = pqc.Signer.generate();
   operator(b, ['enroll', await copyRecord(b, 'neighbor.json', neighbor, 'neighbor')]);
+  await checkAudit(neighbor);
   await checkAccountRateLimit(neighbor);
   await checkProxyRateLimit(neighbor);
 } finally {

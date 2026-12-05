@@ -120,6 +120,32 @@ impl SharedLogin {
         Ok((token, challenge))
     }
 
+    // Use the grant lock in shared mode: failed submissions can increment concurrently,
+    // while a successful consumption or revocation cannot interleave with attribution.
+    pub async fn failed_proof(&self, id: Id) -> HttpResult<()> {
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 437126))")
+            .bind(&self.audience)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(
+            "INSERT INTO pqc_login.login_failures AS f (audience, account, consecutive)
+             SELECT audience, account, 1 FROM pqc_login.attempts
+             WHERE audience=$1 AND token_hash=$2 AND
+                 floor(extract(epoch FROM statement_timestamp()))::bigint - issued_at BETWEEN 0 AND $3::bigint - 1
+             ON CONFLICT (audience, account) DO UPDATE SET
+                 consecutive = least(f.consecutive, 2147483646) + 1, last_failed_at = clock_timestamp()",
+        )
+        .bind(&self.audience)
+        .bind(id.as_slice())
+        .bind(ATTEMPT_TTL.as_secs() as i64)
+        .execute(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)
+    }
+
     pub async fn challenge(&self, id: Id, nonce: Id) -> HttpResult<(Challenge, Vec<u8>)> {
         let (account, key, issued, public_key, nonce_matches): (String, Vec<u8>, i64, Vec<u8>, bool) = sqlx::query_as(
             "SELECT account, key_id, issued_at, e.public_key, nonce=$3 FROM pqc_login.attempts
@@ -131,6 +157,7 @@ impl SharedLogin {
             .fetch_optional(&self.pool).await.map_err(unavailable)?.ok_or(StatusCode::UNAUTHORIZED)?;
         self.admit_account(&account).await?;
         if !nonce_matches {
+            self.failed_proof(id).await?;
             return Err(StatusCode::UNAUTHORIZED);
         }
         let challenge = Challenge::from_issuance(

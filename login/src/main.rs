@@ -179,14 +179,18 @@ async fn finish(
     let access_token = match &app.sessions {
         Sessions::Postgres(db) => {
             let (challenge, public_key) = db.challenge(id, response.nonce).await?;
-            let checked = run_bounded(app.clone(), move |_| {
+            let (checked, valid) = run_bounded(app.clone(), move |_| {
                 let message = challenge.signing_bytes().map_err(status)?;
-                if !pqc_kit::verify(&public_key, &message, &response.signature) {
-                    return Err(StatusCode::UNAUTHORIZED);
-                }
-                Ok(challenge)
+                Ok((
+                    challenge,
+                    pqc_kit::verify(&public_key, &message, &response.signature),
+                ))
             })
             .await?;
+            if !valid {
+                db.failed_proof(id).await?;
+                return Err(StatusCode::UNAUTHORIZED);
+            }
             db.consume_and_grant(id, &checked).await?
         }
         Sessions::Memory(tickets) => {
@@ -271,7 +275,18 @@ impl Enrollment {
 async fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     if let Some("enroll" | "revoke" | "rotate") = args.first().and_then(|v| v.to_str()) {
-        return enrollment::manage(&args).await;
+        return enrollment::manage(&args).await.map_err(|error| {
+            // Database diagnostics can include row values. Keep only the SQLSTATE for operators.
+            match error.downcast_ref::<sqlx::Error>() {
+                Some(sqlx::Error::Database(db)) => format!(
+                    "registry database operation failed (SQLSTATE {})",
+                    db.code().as_deref().unwrap_or("unknown")
+                )
+                .into(),
+                Some(_) => "registry database operation failed".into(),
+                None => error,
+            }
+        });
     }
     let port: u16 = env::var("PQC_LOGIN_PORT")
         .unwrap_or_else(|_| "8787".into())

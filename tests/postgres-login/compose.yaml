@@ -1,6 +1,8 @@
 services:
   db:
     image: postgres:17-alpine
+    command: ["postgres", "-c", "log_statement=none", "-c", "log_error_verbosity=terse",
+              "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0"]
     environment:
       POSTGRES_PASSWORD: isolated-test
     healthcheck:

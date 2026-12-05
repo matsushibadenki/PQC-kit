@@ -38,6 +38,8 @@ impl Sessions {
             .execute(&pool).await?;
         sqlx::query("SELECT audience, account, requests, expires_at FROM pqc_login.account_rate_windows LIMIT 0")
             .execute(&pool).await?;
+        sqlx::query("SELECT audience, account, consecutive, last_failed_at FROM pqc_login.login_failures LIMIT 0")
+            .execute(&pool).await?;
         Ok(Self::Postgres(SharedLogin { pool, audience }))
     }
 
@@ -132,6 +134,12 @@ impl SharedLogin {
         }
         sqlx::query("DELETE FROM pqc_login.sessions WHERE audience = $1 AND expires_at <= statement_timestamp()")
             .bind(&self.audience).execute(&mut *tx).await.map_err(unavailable)?;
+        sqlx::query("DELETE FROM pqc_login.login_failures WHERE audience=$1 AND account=$2")
+            .bind(&self.audience)
+            .bind(&challenge.account)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         let granted_at: Option<i64> = sqlx::query_scalar(
             "INSERT INTO pqc_login.sessions(audience, token_hash, account, key_id, expires_at)
             SELECT $1, $2, $3, $4, clock_timestamp() + $5 * interval '1 second'

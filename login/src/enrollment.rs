@@ -71,6 +71,28 @@ async fn registry_change<'a>(
     Ok(tx)
 }
 
+async fn audit_change(
+    tx: &mut Transaction<'_, Postgres>,
+    audience: &str,
+    account: &str,
+    action: &str,
+    old: Option<&Id>,
+    new: Option<&Id>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO pqc_login.device_audit (audience, account, action, old_key_id, new_key_id)
+                 VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(audience)
+    .bind(account)
+    .bind(action)
+    .bind(old.map(Id::as_slice))
+    .bind(new.map(Id::as_slice))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let audience = env::var("PQC_LOGIN_AUDIENCE")?;
     if !(1..=255).contains(&audience.len()) {
@@ -80,7 +102,8 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     match args {
         [cmd, path, confirmation @ ..] if cmd == "enroll" => {
             let device = DeviceKey::read(Path::new(path), &audience, confirmation)?;
-            sqlx::query(
+            let mut tx = registry_change(&mut db, &audience).await?;
+            let changed = sqlx::query(
                 "INSERT INTO pqc_login.enrollments AS e (audience, account, key_id, public_key)
                 VALUES ($1,$2,$3,$4) ON CONFLICT (audience, account, key_id)
                 DO UPDATE SET public_key=EXCLUDED.public_key WHERE e.public_key IS NULL",
@@ -89,15 +112,27 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             .bind(&device.account)
             .bind(device.id.as_slice())
             .bind(device.public_key)
-            .execute(&mut db)
+            .execute(&mut *tx)
             .await?;
+            if changed.rows_affected() == 1 {
+                audit_change(
+                    &mut tx,
+                    &audience,
+                    &device.account,
+                    "enroll",
+                    None,
+                    Some(&device.id),
+                )
+                .await?;
+            }
+            tx.commit().await?;
             println!("{}", hex::encode(device.id));
         }
         [cmd, account, key] if cmd == "revoke" => {
             let account = account.to_str().ok_or("invalid account")?;
             let key = key_id(key)?;
             let mut tx = registry_change(&mut db, &audience).await?;
-            sqlx::query(
+            let removed = sqlx::query(
                 "DELETE FROM pqc_login.enrollments WHERE audience=$1 AND account=$2 AND key_id=$3",
             )
             .bind(&audience)
@@ -105,6 +140,9 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             .bind(key.as_slice())
             .execute(&mut *tx)
             .await?;
+            if removed.rows_affected() == 1 {
+                audit_change(&mut tx, &audience, account, "revoke", Some(&key), None).await?;
+            }
             tx.commit().await?;
         }
         [cmd, account, old_key, path, confirmation @ ..] if cmd == "rotate" => {
@@ -146,6 +184,15 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             if inserted.rows_affected() != 1 {
                 return Err("replacement key already exists for this account and audience".into());
             }
+            audit_change(
+                &mut tx,
+                &audience,
+                account,
+                "rotate",
+                Some(&old_id),
+                Some(&new.id),
+            )
+            .await?;
             tx.commit().await?;
             println!("{}", hex::encode(new.id));
         }
