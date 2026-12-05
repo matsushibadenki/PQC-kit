@@ -6,7 +6,7 @@ The Rust HTTP service authenticates an enrolled device for a named account. The 
 
 **Try it on macOS or Linux.** Run the first block below at the repository root. It creates a private directory named `.pqc-login`. In a second terminal, run the client block. The CLI prints the authenticated account. Enter `me` to query it again or `logout` to revoke this session. Normal end of input also logs out.
 
-**Enrollment and operation.** An operator confirms the account and public key through a trusted channel and copies only `enrollment.json` to an operator-controlled directory. Pass one record per device when starting the service. To revoke a device, restart with its record omitted. Restarting clears all attempts and sessions. The CLI keeps the bearer token in memory and stores the unencrypted device seed in an owner-only file on POSIX. Mobile clients can use the existing Keychain or Keystore adapters.
+**Enrollment and operation.** An operator confirms the account and public key through a trusted channel and copies only `enrollment.json` to an operator-controlled directory. Pass one record per device when starting the service. To remove a device, omit its record on every host and restart them. With the default memory store, restart clears all attempts and sessions. See below for shared PostgreSQL sessions. The CLI keeps the bearer token in memory and stores the unencrypted device seed in an owner-only file on POSIX. Mobile clients can use the existing Keychain or Keystore adapters.
 
 ## 日本語
 
@@ -14,7 +14,7 @@ RustのHTTPサービスが、登録済み端末をアカウントに結び付け
 
 **macOS・Linuxで試すには**、リポジトリのルートで下記の最初のコマンド群を実行します。次に、別のターミナルの同じ場所でクライアントを起動します。認証したアカウントが表示されます。`me` で再照会、`logout` でこのセッションを失効できます。標準入力を通常終了した場合もログアウトします。
 
-**登録と運用**では、管理者が信頼できる経路でアカウントと公開鍵を照合し、`enrollment.json` だけを管理者のディレクトリにコピーします。起動時に端末ごとの登録ファイルを指定します。端末を失効させるには、その登録ファイルを外して再起動します。再起動すると全ログイン試行と全セッションが終了します。CLIはトークンをメモリに保持し、署名シードを所有者だけが読める平文ファイルに保存します。モバイル端末では既存のKeychainまたはKeystore連携を利用できます。
+**登録と運用**では、管理者が信頼できる経路でアカウントと公開鍵を照合し、`enrollment.json` だけを管理者のディレクトリにコピーします。起動時に端末ごとの登録ファイルを指定します。端末の登録を解除するには、全ホストでその登録ファイルを外して再起動します。既定のメモリ構成では、再起動すると全ログイン試行と全セッションが終了します。PostgreSQLを使う構成は下記を参照してください。CLIはトークンをメモリに保持し、署名シードを所有者だけが読める平文ファイルに保存します。モバイル端末では既存のKeychainまたはKeystore連携を利用できます。
 
 ## 简体中文
 
@@ -22,7 +22,7 @@ Rust HTTP 服务使用已登记设备验证账户身份。Node.js 命令行客�
 
 **在 macOS 或 Linux 上试用。** 在仓库根目录运行下方第一组命令，然后在另一个终端的同一目录运行客户端。客户端显示已认证的账户。输入 `me` 可再次查询，输入 `logout` 可注销当前会话。正常结束标准输入也会注销。
 
-**登记与运行。** 管理员通过可信渠道核对账户及公钥，仅将 `enrollment.json` 复制到管理员控制的目录。启动服务时传入每台设备的登记文件。要撤销设备，请移除对应的启动参数并重启。重启会清除所有进行中的登录和已签发的会话。客户端在内存中保存会话令牌，在 POSIX 系统上将未加密的签名种子存入仅所有者可读写的文件。移动客户端可使用已有的 Keychain 或 Keystore 适配器。
+**登记与运行。** 管理员通过可信渠道核对账户及公钥，仅将 `enrollment.json` 复制到管理员控制的目录。启动服务时传入每台设备的登记文件。要撤销设备，请在所有主机上移除对应的登记文件并重启。在默认的内存模式下，重启会清除所有登录尝试和会话。PostgreSQL 共享会话的配置见下文。客户端在内存中保存会话令牌，在 POSIX 系统上将未加密的签名种子存入仅所有者可读写的文件。移动客户端可使用已有的 Keychain 或 Keystore 适配器。
 
 ## Quick start · 起動手順 · 快速开始
 
@@ -53,6 +53,38 @@ node login/device.mjs login .pqc-login/device
 
 ## Deployment · 配置 · 部署
 
-- This service binds to IPv4 loopback, on port 8787 by default. For remote clients, provide HTTPS at a reverse proxy and set `PQC_LOGIN_AUDIENCE` to its exact public HTTPS origin on the server and use that origin at device initialization. `PQC_LOGIN_PORT` selects the private listener port. Sessions are held by one process. Handle bearer tokens as credentials and exclude authorization headers and token responses from proxy logs.
-- 待ち受け先はIPv4ループバックで、既定ポートは8787です。遠隔端末から使う場合はリバースプロキシでHTTPSを終端し、公開HTTPSオリジンをサーバーの `PQC_LOGIN_AUDIENCE` と端末初期化時に同じ値で指定します。内部ポートは `PQC_LOGIN_PORT` で設定できます。セッションは単一プロセスで管理します。プロキシのログから認証ヘッダーとトークンを含む応答を除外してください。
-- 服务监听 IPv4 回环地址，默认端口为 8787。远程访问时由反向代理提供 HTTPS，将公开的 HTTPS 源同时用于服务端的 `PQC_LOGIN_AUDIENCE` 与设备初始化。内部端口可通过 `PQC_LOGIN_PORT` 指定。会话由单个进程管理。请从代理日志中排除认证请求头和含令牌的响应。
+- This service binds to IPv4 loopback, on port 8787 by default. For remote clients, provide HTTPS at a reverse proxy and set `PQC_LOGIN_AUDIENCE` to its exact public HTTPS origin on the server and use that origin at device initialization. `PQC_LOGIN_PORT` selects the private listener port. Handle bearer tokens as credentials and exclude authorization headers and token responses from proxy logs.
+- 待ち受け先はIPv4ループバックで、既定ポートは8787です。遠隔端末から使う場合はリバースプロキシでHTTPSを終端し、公開HTTPSオリジンをサーバーの `PQC_LOGIN_AUDIENCE` と端末初期化時に同じ値で指定します。内部ポートは `PQC_LOGIN_PORT` で設定できます。プロキシのログから認証ヘッダーとトークンを含む応答を除外してください。
+- 服务监听 IPv4 回环地址，默认端口为 8787。远程访问时由反向代理提供 HTTPS，将公开的 HTTPS 源同时用于服务端的 `PQC_LOGIN_AUDIENCE` 与设备初始化。内部端口可通过 `PQC_LOGIN_PORT` 指定。请从代理日志中排除认证请求头和含令牌的响应。
+
+## PostgreSQL sessions · PostgreSQLでのセッション共有 · PostgreSQL 共享会话
+
+**English.** Apply the schema once as the database owner. Give the application role the permissions below. On each host configure the same writable PostgreSQL primary, public audience and enrollment records. `PQC_LOGIN_DATABASE_URL` enables persistence. Omit it for the local in-memory demo. The listener defaults to loopback. Set `PQC_LOGIN_BIND` to the private interface address if the reverse proxy runs on another host.
+
+**日本語。** DB所有者がスキーマを適用し、アプリ用ロールに下記の権限を付与します。各ホストに同じ書き込み可能なPostgreSQLプライマリ、公開オリジン、端末登録ファイルを指定します。`PQC_LOGIN_DATABASE_URL` を設定すると永続化が有効になり、省略するとローカル用のメモリ構成になります。既定の待ち受け先はループバックです。別ホストにリバースプロキシを置く場合は `PQC_LOGIN_BIND` にプライベートインターフェースのアドレスを指定できます。
+
+**简体中文。** 数据库所有者先应用会话表结构，再授予应用角色下列权限。每台主机配置相同的 PostgreSQL 可写主库、公开源和设备登记记录。设置 `PQC_LOGIN_DATABASE_URL` 即可启用持久化，省略则使用本机内存。默认监听回环地址。如果反向代理位于另一台主机，请使用 `PQC_LOGIN_BIND` 指定私有接口地址。
+
+```sh
+psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f login/sessions.sql
+psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -c 'GRANT USAGE ON SCHEMA pqc_login TO login_host' \
+  -c 'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions TO login_host'
+```
+
+```sh
+export PQC_LOGIN_DATABASE_URL='postgresql://login_host@db.internal/login?sslmode=verify-full&sslrootcert=/etc/pqc/db-ca.pem'
+export PQC_LOGIN_AUDIENCE='https://login.example.com'
+cargo run --locked -p pqc-login -- .pqc-login/alice.json
+```
+
+- Route each challenge and its verification to the same host for the 120-second login attempt. After issuance, any host serves `/me` or `/logout`. PostgreSQL stores a SHA-256 token digest, audience, account, signing key ID and fixed deadline. Reads never extend the 15-minute lifetime. A successful logout deletes the row. A database failure returns 503. To revoke all sessions for a device before re-enrolling it, delete rows matching its audience, account and key ID. Existing in-memory tokens require a new login when switching storage.
+- 120秒間のログイン試行では、チャレンジ発行と署名検証を同じホストに振り分けます。セッション発行後の `/me` と `/logout` は全ホストで利用できます。DBにはトークンのSHA-256、対象サービス、アカウント、署名鍵ID、固定の失効時刻を保存します。照会や再起動で15分の期限は延長されません。ログアウト成功時は行を削除し、DB障害時は503を返します。端末を再登録する前に既存セッションをすべて取り消す場合は、対象サービス・アカウント・鍵IDが一致する行を削除します。メモリ構成からの切り替え時は再ログインが必要です。
+- 在 120 秒的登录尝试期间，将挑战签发和签名验证路由到同一主机。登录成功后，任意主机均可处理 `/me` 和 `/logout`。数据库保存令牌的 SHA-256 摘要、受众、账户、签名密钥 ID 和固定到期时间。查询或重启均不会延长 15 分钟的有效期。注销成功即删除会话记录，数据库故障返回 503。如需在重新登记设备前撤销其全部会话，请按受众、账户和密钥 ID 删除对应记录。从内存模式切换后需要重新登录。
+
+**Two-host test · 2ホストでの検証 · 双主机测试**
+
+```sh
+npm --prefix nodejs run build
+node tests/postgres-login/run.mjs
+```

@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: isolated-test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  login-a: &host
+    image: pqc-login-session-test:local
+    build:
+      context: ../..
+      dockerfile: tests/postgres-inbox/Dockerfile
+      target: login-host
+    environment:
+      PQC_LOGIN_DATABASE_URL: postgres://login_host:isolated-test@db/postgres?sslmode=disable
+      PQC_LOGIN_AUDIENCE: https://login.example.test
+      PQC_LOGIN_BIND: 0.0.0.0
+    volumes:
+      - ${PQC_TEST_ENROLLMENT:?}:/enrollment.json:ro
+    command: ["/enrollment.json"]
+    ports:
+      - "127.0.0.1::8787"
+  login-b:
+    <<: *host
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${PQC_TEST_SUBNET:?}

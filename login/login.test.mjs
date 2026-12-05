@@ -13,7 +13,8 @@ import pqc from '../nodejs/index.cjs';
 async function launch(t, devices, port = '0') {
   const binary = resolve(process.env.CARGO_TARGET_DIR || 'target', 'debug', 'pqc-login');
   const server = spawn(binary, devices.map(dir => join(dir, 'enrollment.json')), {
-    env: { ...process.env, PQC_LOGIN_PORT: port, PQC_LOGIN_AUDIENCE: undefined },
+    env: { ...process.env, PQC_LOGIN_PORT: port, PQC_LOGIN_AUDIENCE: undefined,
+      PQC_LOGIN_DATABASE_URL: undefined, PQC_LOGIN_BIND: undefined },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(server, 'exit');

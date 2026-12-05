@@ -235,6 +235,11 @@ impl DeviceVerifier {
         self.state.lock().map_err(|_| AuthError::Unavailable)
     }
 
+    /// Check whether a device is still enrolled when authorizing an existing session.
+    pub fn is_enrolled(&self, key_id: &[u8; 32]) -> Result<bool, AuthError> {
+        Ok(self.state()?.keys.contains(key_id))
+    }
+
     /// Apply the host's latest enrollment policy and invalidate challenges for removed keys.
     pub fn replace_keys(&self, keys: VerifierKeyring) -> Result<(), AuthError> {
         let mut state = self.state()?;

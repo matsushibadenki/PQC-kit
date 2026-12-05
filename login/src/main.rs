@@ -1,4 +1,5 @@
-//! Single-host device login API. Only the operator can supply enrollment records.
+//! Device login API. Only the operator can supply enrollment records.
+mod sessions;
 use aws_lc_rs::{digest, rand};
 use axum::{
     Json, Router,
@@ -13,6 +14,7 @@ use pqc_kit::{
     device_auth::{AuthError, DeviceVerifier, LoginSession, Response},
 };
 use serde::{Deserialize, Serialize};
+use sessions::{Principal, Sessions};
 use std::{
     collections::HashMap,
     env,
@@ -28,6 +30,12 @@ const ATTEMPT_TTL: Duration = Duration::from_secs(120);
 const SESSION_TTL: Duration = Duration::from_secs(15 * 60);
 type Id = [u8; 32];
 type HttpResult<T> = Result<T, StatusCode>;
+
+fn new_token() -> HttpResult<String> {
+    let mut raw = [0u8; 32];
+    rand::fill(&mut raw).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(hex::encode(raw))
+}
 
 fn token_id(token: &str) -> HttpResult<Id> {
     let bytes: Id = hex::FromHex::from_hex(token).map_err(|_| StatusCode::UNAUTHORIZED)?;
@@ -59,9 +67,7 @@ impl<T> Tickets<T> {
         if self.0.len() >= LIMIT {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
-        let mut raw = [0u8; 32];
-        rand::fill(&mut raw).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let token = hex::encode(raw);
+        let token = new_token()?;
         match self.0.entry(token_id(&token)?) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert((now + ttl, value));
@@ -82,14 +88,14 @@ impl<T> Tickets<T> {
 
 #[derive(Clone)]
 struct Attempt {
-    account: String,
+    principal: Principal,
     login: LoginSession,
 }
 
 struct Service {
     accounts: HashMap<String, DeviceVerifier>,
     attempts: Mutex<Tickets<Attempt>>,
-    sessions: Mutex<Tickets<String>>,
+    sessions: Sessions,
     workers: Arc<Semaphore>,
 }
 type App = State<Arc<Service>>;
@@ -125,7 +131,10 @@ async fn start(State(app): App, Json(input): Json<Start>) -> HttpResult<impl Int
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .insert(
                 Attempt {
-                    account: input.account,
+                    principal: Principal {
+                        account: input.account,
+                        key_id: input.key_id,
+                    },
                     login: login.clone(),
                 },
                 ATTEMPT_TTL,
@@ -154,8 +163,8 @@ async fn finish(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .get(&id)?
         .clone();
-    run_bounded(app, move |app| {
-        app.accounts[&attempt.account]
+    let principal = run_bounded(app.clone(), move |app| {
+        app.accounts[&attempt.principal.account]
             .verify_for_session(&response, &attempt.login)
             .map_err(status)?;
         attempt.login.end();
@@ -164,17 +173,14 @@ async fn finish(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .0
             .remove(&id);
-        let access_token = app
-            .sessions
-            .lock()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .insert(attempt.account, SESSION_TTL)?;
-        Ok(Json(Granted {
-            access_token,
-            expires_in: SESSION_TTL.as_secs(),
-        }))
+        Ok(attempt.principal)
     })
-    .await
+    .await?;
+    let access_token = app.sessions.issue(principal).await?;
+    Ok(Json(Granted {
+        access_token,
+        expires_in: SESSION_TTL.as_secs(),
+    }))
 }
 
 // The verifier serializes work per account. Keep lock waits and signature checks off the HTTP runtime.
@@ -202,23 +208,22 @@ struct Identity {
 
 async fn me(State(app): App, headers: HeaderMap) -> HttpResult<Json<Identity>> {
     let id = bearer(&headers)?;
-    let sessions = app
-        .sessions
-        .lock()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let principal = app.sessions.lookup(id).await?;
+    let verifier = app
+        .accounts
+        .get(&principal.account)
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !verifier.is_enrolled(&principal.key_id).map_err(status)? {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     Ok(Json(Identity {
-        account: sessions.get(&id)?.clone(),
+        account: principal.account,
     }))
 }
 
 async fn logout(State(app): App, headers: HeaderMap) -> HttpResult<StatusCode> {
     let id = bearer(&headers)?;
-    let mut sessions = app
-        .sessions
-        .lock()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    sessions.get(&id)?;
-    sessions.0.remove(&id);
+    app.sessions.logout(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -244,9 +249,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let port: u16 = env::var("PQC_LOGIN_PORT")
         .unwrap_or_else(|_| "8787".into())
         .parse()?;
-    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+    let bind: std::net::IpAddr = env::var("PQC_LOGIN_BIND")
+        .unwrap_or_else(|_| "127.0.0.1".into())
+        .parse()?;
+    let listener = TcpListener::bind((bind, port)).await?;
     let addr = listener.local_addr()?;
     let audience = env::var("PQC_LOGIN_AUDIENCE").unwrap_or_else(|_| format!("http://{addr}"));
+    let sessions = match env::var("PQC_LOGIN_DATABASE_URL") {
+        Ok(url) => Sessions::postgres(&url, audience.clone()).await?,
+        Err(env::VarError::NotPresent) => Sessions::memory(),
+        Err(e) => return Err(e.into()),
+    };
     let mut accounts = HashMap::new();
     for (name, keys) in keys {
         let verifier = DeviceVerifier::new(&name, &audience, VerifierKeyring::new(keys)?)?;
@@ -268,7 +281,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .with_state(Arc::new(Service {
             accounts,
             attempts: Mutex::new(Tickets(HashMap::new())),
-            sessions: Mutex::new(Tickets(HashMap::new())),
+            sessions,
             workers: Arc::new(Semaphore::new(8)),
         }));
     println!("Listening on http://{addr}");

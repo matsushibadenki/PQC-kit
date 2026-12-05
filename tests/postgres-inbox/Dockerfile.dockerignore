@@ -4,7 +4,7 @@
 !login/
 !login/Cargo.toml
 !login/src/
-!login/src/main.rs
+!login/src/**
 !rust/
 !rust/Cargo.toml
 !rust/src/
