@@ -1,4 +1,5 @@
 //! Device login API. Only the operator can supply enrollment records.
+mod attempts;
 mod sessions;
 use aws_lc_rs::{digest, rand};
 use axum::{
@@ -11,7 +12,7 @@ use axum::{
 };
 use pqc_kit::{
     VerifierKeyring,
-    device_auth::{AuthError, DeviceVerifier, LoginSession, Response},
+    device_auth::{AuthError, CHALLENGE_TTL_SECONDS, DeviceVerifier, LoginSession, Response},
 };
 use serde::{Deserialize, Serialize};
 use sessions::{Principal, Sessions};
@@ -26,7 +27,7 @@ use std::{
 use tokio::{net::TcpListener, sync::Semaphore};
 
 const LIMIT: usize = 4096;
-const ATTEMPT_TTL: Duration = Duration::from_secs(120);
+const ATTEMPT_TTL: Duration = Duration::from_secs(CHALLENGE_TTL_SECONDS);
 const SESSION_TTL: Duration = Duration::from_secs(15 * 60);
 type Id = [u8; 32];
 type HttpResult<T> = Result<T, StatusCode>;
@@ -116,33 +117,48 @@ struct Start {
 }
 
 async fn start(State(app): App, Json(input): Json<Start>) -> HttpResult<impl IntoResponse> {
-    run_bounded(app, move |app| {
-        let verifier = app
-            .accounts
-            .get(&input.account)
-            .ok_or(StatusCode::UNAUTHORIZED)?;
-        let login = LoginSession::generate().map_err(status)?;
-        let challenge = verifier
-            .issue_for_session(input.key_id, &login)
-            .map_err(status)?;
-        let ticket = app
-            .attempts
-            .lock()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .insert(
-                Attempt {
-                    principal: Principal {
-                        account: input.account,
-                        key_id: input.key_id,
-                    },
-                    login: login.clone(),
-                },
-                ATTEMPT_TTL,
-            )
-            .inspect_err(|_| login.end())?;
-        Ok(([("x-login-attempt", ticket)], Json(challenge)))
-    })
-    .await
+    let (ticket, challenge) = match &app.sessions {
+        Sessions::Postgres(db) => {
+            let verifier = app
+                .accounts
+                .get(&input.account)
+                .ok_or(StatusCode::UNAUTHORIZED)?;
+            if !verifier.is_enrolled(&input.key_id).map_err(status)? {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            db.start(input).await?
+        }
+        Sessions::Memory(_) => {
+            run_bounded(app, move |app| {
+                let verifier = app
+                    .accounts
+                    .get(&input.account)
+                    .ok_or(StatusCode::UNAUTHORIZED)?;
+                let login = LoginSession::generate().map_err(status)?;
+                let challenge = verifier
+                    .issue_for_session(input.key_id, &login)
+                    .map_err(status)?;
+                let ticket = app
+                    .attempts
+                    .lock()
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                    .insert(
+                        Attempt {
+                            principal: Principal {
+                                account: input.account,
+                                key_id: input.key_id,
+                            },
+                            login: login.clone(),
+                        },
+                        ATTEMPT_TTL,
+                    )
+                    .inspect_err(|_| login.end())?;
+                Ok((ticket, challenge))
+            })
+            .await?
+        }
+    };
+    Ok(([("x-login-attempt", ticket)], Json(challenge)))
 }
 
 #[derive(Serialize)]
@@ -157,26 +173,48 @@ async fn finish(
     Json(response): Json<Response>,
 ) -> HttpResult<Json<Granted>> {
     let id = bearer(&headers)?;
-    let attempt = app
-        .attempts
-        .lock()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .get(&id)?
-        .clone();
-    let principal = run_bounded(app.clone(), move |app| {
-        app.accounts[&attempt.principal.account]
-            .verify_for_session(&response, &attempt.login)
-            .map_err(status)?;
-        attempt.login.end();
-        app.attempts
-            .lock()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .0
-            .remove(&id);
-        Ok(attempt.principal)
-    })
-    .await?;
-    let access_token = app.sessions.issue(principal).await?;
+    let access_token = match &app.sessions {
+        Sessions::Postgres(db) => {
+            let challenge = db.challenge(id, response.nonce).await?;
+            let checked = run_bounded(app.clone(), move |app| {
+                let verifier = app
+                    .accounts
+                    .get(&challenge.account)
+                    .ok_or(StatusCode::UNAUTHORIZED)?;
+                verifier
+                    .check_stored_signature(&challenge, &response)
+                    .map_err(status)?;
+                Ok(challenge)
+            })
+            .await?;
+            db.consume_and_grant(id, &checked).await?
+        }
+        Sessions::Memory(tickets) => {
+            let attempt = app
+                .attempts
+                .lock()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .get(&id)?
+                .clone();
+            let principal = run_bounded(app.clone(), move |app| {
+                app.accounts[&attempt.principal.account]
+                    .verify_for_session(&response, &attempt.login)
+                    .map_err(status)?;
+                attempt.login.end();
+                app.attempts
+                    .lock()
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                    .0
+                    .remove(&id);
+                Ok(attempt.principal)
+            })
+            .await?;
+            tickets
+                .lock()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .insert(principal, SESSION_TTL)?
+        }
+    };
     Ok(Json(Granted {
         access_token,
         expires_in: SESSION_TTL.as_secs(),

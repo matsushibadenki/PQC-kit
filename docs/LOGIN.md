@@ -65,11 +65,17 @@ node login/device.mjs login .pqc-login/device
 
 **简体中文。** 数据库所有者先应用会话表结构，再授予应用角色下列权限。每台主机配置相同的 PostgreSQL 可写主库、公开源和设备登记记录。设置 `PQC_LOGIN_DATABASE_URL` 即可启用持久化，省略则使用本机内存。默认监听回环地址。如果反向代理位于另一台主机，请使用 `PQC_LOGIN_BIND` 指定私有接口地址。
 
+**Upgrade · アップグレード · 升级**
+
+- Before updating the hosts, reapply `login/sessions.sql` and grant access to the attempts table as shown below. Existing authenticated sessions keep their deadlines. Finish or restart any outstanding login attempts from the old version before distributing verification across hosts.
+- ホストの更新前に `login/sessions.sql` を再適用し、下記の権限を試行テーブルにも付与します。発行済みセッションの期限は維持されます。旧版で開始した試行は完了するか、新版でやり直してから検証をホスト間で分散してください。
+- 更新主机前，重新应用 `login/sessions.sql`，并按下文为尝试表授权。已签发会话保留原到期时间。在跨主机分配验证请求之前，请先完成旧版发起的登录尝试，或在新版重新发起。
+
 ```sh
 psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f login/sessions.sql
 psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 \
   -c 'GRANT USAGE ON SCHEMA pqc_login TO login_host' \
-  -c 'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions TO login_host'
+  -c 'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host'
 ```
 
 ```sh
@@ -78,9 +84,9 @@ export PQC_LOGIN_AUDIENCE='https://login.example.com'
 cargo run --locked -p pqc-login -- .pqc-login/alice.json
 ```
 
-- Route each challenge and its verification to the same host for the 120-second login attempt. After issuance, any host serves `/me` or `/logout`. PostgreSQL stores a SHA-256 token digest, audience, account, signing key ID and fixed deadline. Reads never extend the 15-minute lifetime. A successful logout deletes the row. A database failure returns 503. To revoke all sessions for a device before re-enrolling it, delete rows matching its audience, account and key ID. Existing in-memory tokens require a new login when switching storage.
-- 120秒間のログイン試行では、チャレンジ発行と署名検証を同じホストに振り分けます。セッション発行後の `/me` と `/logout` は全ホストで利用できます。DBにはトークンのSHA-256、対象サービス、アカウント、署名鍵ID、固定の失効時刻を保存します。照会や再起動で15分の期限は延長されません。ログアウト成功時は行を削除し、DB障害時は503を返します。端末を再登録する前に既存セッションをすべて取り消す場合は、対象サービス・アカウント・鍵IDが一致する行を削除します。メモリ構成からの切り替え時は再ログインが必要です。
-- 在 120 秒的登录尝试期间，将挑战签发和签名验证路由到同一主机。登录成功后，任意主机均可处理 `/me` 和 `/logout`。数据库保存令牌的 SHA-256 摘要、受众、账户、签名密钥 ID 和固定到期时间。查询或重启均不会延长 15 分钟的有效期。注销成功即删除会话记录，数据库故障返回 503。如需在重新登记设备前撤销其全部会话，请按受众、账户和密钥 ID 删除对应记录。从内存模式切换后需要重新登录。
+- Any host can issue or verify a 120-second challenge, including after the issuer restarts. Send the original attempt ticket and signed response together. Verification consumes the attempt and creates the session in one transaction. Concurrent submissions yield one grant. Any host serves `/me` or `/logout`. PostgreSQL stores a SHA-256 token digest, audience, account, signing key ID and fixed deadline. Reads never extend the 15-minute lifetime. A successful logout deletes the row. A database failure returns 503. To revoke all sessions for a device before re-enrolling it, delete matching rows in both tables by audience, account and key ID. Existing in-memory tokens require a new login when switching storage.
+- 120秒間のチャレンジは、発行元の再起動後も別のホストで検証できます。発行時の試行トークンと署名応答を一緒に送ってください。試行の消費とセッション発行は同じトランザクションで行い、同時に同じ応答が届いても発行は1件です。セッション発行後の `/me` と `/logout` は全ホストで利用できます。DBにはトークンのSHA-256、対象サービス、アカウント、署名鍵ID、固定の失効時刻を保存します。照会や再起動で15分の期限は延長されません。ログアウト成功時は行を削除し、DB障害時は503を返します。端末を再登録する前に既存セッションをすべて取り消す場合は、両テーブルから対象サービス・アカウント・鍵IDが一致する行を削除します。メモリ構成からの切り替え時は再ログインが必要です。
+- 120 秒内，任一主机都可验证挑战，即使签发主机已经重启。一起提交原始尝试令牌和签名应答。消耗尝试和创建会话在同一事务中完成，并发提交同一应答只签发一个会话。登录成功后，任意主机均可处理 `/me` 和 `/logout`。数据库保存令牌的 SHA-256 摘要、受众、账户、签名密钥 ID 和固定到期时间。查询或重启均不会延长 15 分钟的有效期。注销成功即删除会话记录，数据库故障返回 503。如需在重新登记设备前撤销其全部会话，请按受众、账户和密钥 ID 删除两张表中的对应记录。从内存模式切换后需要重新登录。
 
 **Two-host test · 2ホストでの検証 · 双主机测试**
 

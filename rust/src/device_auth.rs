@@ -17,8 +17,11 @@ use std::{
 
 const PURPOSE: &[u8] = b"PQC-Kit/device-auth\0";
 const VERSION: u8 = 1;
-const TTL: u64 = 120;
-const MAX_PENDING: usize = 1024;
+/// Lifetime of a v1 challenge, in whole Unix seconds.
+pub const CHALLENGE_TTL_SECONDS: u64 = 120;
+use CHALLENGE_TTL_SECONDS as TTL;
+/// Maximum outstanding challenges per account and audience.
+pub const MAX_PENDING: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthError {
@@ -73,13 +76,18 @@ impl Challenge {
         Self::from_issuance(nonce, key_id, now, account, audience)
     }
 
-    fn from_issuance(
+    /// Reconstruct the v1 challenge from trusted issuance state. The issuer generates a fresh
+    /// random nonce for each attempt and stores it with the issuing account and audience.
+    pub fn from_issuance(
         nonce: [u8; 32],
         key_id: [u8; 32],
         now: u64,
         account: &str,
         audience: &str,
     ) -> Result<Self, AuthError> {
+        if !valid_name(account) || !valid_name(audience) {
+            return Err(AuthError::InvalidContext);
+        }
         Ok(Self {
             version: VERSION,
             nonce,
@@ -238,6 +246,27 @@ impl DeviceVerifier {
     /// Check whether a device is still enrolled when authorizing an existing session.
     pub fn is_enrolled(&self, key_id: &[u8; 32]) -> Result<bool, AuthError> {
         Ok(self.state()?.keys.contains(key_id))
+    }
+
+    /// Check the signature of a challenge loaded from trusted storage. The store must
+    /// still enforce the deadline and atomically consume the issuing attempt before granting access.
+    pub fn check_stored_signature(
+        &self,
+        challenge: &Challenge,
+        response: &Response,
+    ) -> Result<(), AuthError> {
+        if challenge.account != self.account
+            || challenge.audience != self.audience
+            || challenge.nonce != response.nonce
+            || !self.state()?.keys.verify(
+                &challenge.key_id,
+                &challenge.signing_bytes()?,
+                &response.signature,
+            )
+        {
+            return Err(AuthError::Rejected);
+        }
+        Ok(())
     }
 
     /// Apply the host's latest enrollment policy and invalidate challenges for removed keys.
