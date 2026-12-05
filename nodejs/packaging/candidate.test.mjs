@@ -11,6 +11,10 @@ import { assemble } from './candidate.mjs';
 const platforms = ['darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'win32-x64'];
 const jobs = Object.fromEntries(['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox']
   .map(name => [name, { result: 'success' }]));
+const aar = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
+jobs.android = { result: 'success', outputs: {
+  'artifact-id': '6', sha256: createHash('sha256').update(aar).digest('hex'), attempt: '1'
+} };
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
 
 function fixture(t) {
@@ -36,22 +40,30 @@ function fixture(t) {
       }));
     }
   }
-  return { directory, root, run };
+  const androidDirectory = join(root, 'android artifact');
+  mkdirSync(androidDirectory);
+  writeFileSync(join(androidDirectory, 'library-release.aar'), aar);
+  return { directory, androidDirectory, root, run };
 }
 
-test('CLI links the five archives and ten successful checks, including earlier attempts of the same run', t => {
-  const { directory, root, run } = fixture(t);
+test('CLI links the AAR, five Node archives and ten successful consumer checks, including earlier attempts of the same run', t => {
+  const { directory, androidDirectory, root, run } = fixture(t);
   const output = join(root, 'result');
   const cli = fileURLToPath(new URL('candidate.mjs', import.meta.url));
-  execFileSync(process.execPath, [cli, directory, output], { cwd: root, env: { ...process.env, GITHUB_SHA: run.commit,
+  execFileSync(process.execPath, [cli, directory, androidDirectory, output], { cwd: root, env: { ...process.env, GITHUB_SHA: run.commit,
     GITHUB_SERVER_URL: 'https://example.invalid', GITHUB_REPOSITORY: 'test/repo', GITHUB_RUN_ID: '42',
     GITHUB_RUN_ATTEMPT: '2', PQC_JOB_RESULTS: JSON.stringify(jobs) } });
   const report = JSON.parse(readFileSync(join(output, 'verification.json')));
   assert.deepEqual(report.archives.map(a => a.target), platforms);
   assert.equal(report.commit, run.commit);
   assert.equal(report.checks['postgres-inbox'], 'success');
+  assert.equal(report.checks.android, 'success');
+  assert.deepEqual(report.android, { target: 'arm64-v8a', filename: 'library-release.aar',
+    artifactId: '6', sha256: jobs.android.outputs.sha256,
+    artifactUrl: run.runUrl + '/artifacts/6', attemptUrl: run.runUrl + '/attempts/1' });
   assert.equal(readFileSync(join(output, 'SHA256SUMS'), 'utf8'),
-    report.archives.map(a => createHash('sha256').update(a.target).digest('hex') + '  ' + a.filename + '\n').join(''));
+    report.archives.map(a => createHash('sha256').update(a.target).digest('hex') + '  ' + a.filename + '\n').join('')
+    + jobs.android.outputs.sha256 + '  library-release.aar\n');
   for (const archive of report.archives) {
     assert.equal(archive.artifactUrl, run.runUrl + '/artifacts/' + archive.artifactId);
     assert.deepEqual(archive.consumers.map(c => [c.node, c.attemptUrl]), [
@@ -61,23 +73,41 @@ test('CLI links the five archives and ten successful checks, including earlier a
 });
 
 test('incomplete checks and receipts for the wrong source, runtime or archive fail closed', t => {
-  const { directory, run } = fixture(t);
+  const { directory, androidDirectory, run } = fixture(t);
   const path = join(directory, 'pqc-check-darwin-arm64-node24', 'receipt.json');
   const original = JSON.parse(readFileSync(path));
   for (const field of [{ commit: '0'.repeat(40) }, { runUrl: 'another run' }, { attempt: '3' },
     { artifactId: '55' }, { sha256: '0'.repeat(64) }, { archive: '../other.tgz' }, { node: '20.5.0' }]) {
     writeFileSync(path, JSON.stringify({ ...original, ...field }));
-    assert.throws(() => assemble(directory, run, jobs), assert.AssertionError);
+    assert.throws(() => assemble(directory, androidDirectory, run, jobs), assert.AssertionError);
   }
   writeFileSync(path, JSON.stringify(original));
   for (const result of ['failure', 'cancelled', 'skipped']) {
-    assert.throws(() => assemble(directory, run, { ...jobs, macos: { result } }), /required CI job/);
+    assert.throws(() => assemble(directory, androidDirectory, run, { ...jobs, macos: { result } }), /required CI job/);
   }
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
     const postgresJob = result ? { result } : undefined;
-    assert.throws(() => assemble(directory, run, { ...jobs, 'postgres-inbox': postgresJob }),
+    assert.throws(() => assemble(directory, androidDirectory, run, { ...jobs, 'postgres-inbox': postgresJob }),
       /required CI job: postgres-inbox/);
   }
   rmSync(join(directory, 'pqc-check-win32-x64-node20'), { recursive: true });
-  assert.throws(() => assemble(directory, run, jobs), /exactly ten/);
+  assert.throws(() => assemble(directory, androidDirectory, run, jobs), /exactly ten/);
+});
+
+test('Android requires a successful build and the exact verified AAR bytes', t => {
+  const { directory, androidDirectory, run } = fixture(t);
+  const check = android => assemble(directory, androidDirectory, run, { ...jobs, android });
+  for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+    assert.throws(() => check(result && { result }), /required CI job: android/);
+  }
+  for (const fields of [{ 'artifact-id': '' }, { 'artifact-id': '1' }, { attempt: '3' },
+    { sha256: 'invalid' }, { sha256: '0'.repeat(64) }]) {
+    assert.throws(() => check({ ...jobs.android, outputs: { ...jobs.android.outputs, ...fields } }),
+      assert.AssertionError);
+  }
+  const path = join(androidDirectory, 'library-release.aar');
+  writeFileSync(path, Buffer.concat([aar, Buffer.from([0])]));
+  assert.throws(() => check(jobs.android), /downloaded AAR differs/);
+  rmSync(path);
+  assert.throws(() => check(jobs.android), /expected the release AAR/);
 });

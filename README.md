@@ -1,5 +1,7 @@
 # PQC Kit
 
+PQC Kit is a library for exchanging encrypted messages and verifying digital signatures between apps and servers written in different languages. It combines classical and post-quantum cryptography (PQC) and also supports challenge-response authentication for registered devices.
+
 English · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
 Encrypt a message for a recipient or verify who signed it from Swift, Android Java, Node.js, Rust or Tauri 2. All five packages use the same binary format. Encryption uses X-Wing (ML-KEM-768 and X25519), HKDF-SHA384 and AES-256-GCM. Verification requires both Ed25519 and ML-DSA-65 signatures.

@@ -11,6 +11,8 @@ jobs:
     uses: ./.github/workflows/node-native.yml
     with:
       release_candidate: true
+  android:
+    uses: ./.github/workflows/android.yml
   macos:
     uses: ./.github/workflows/macos-interop.yml
   ios:
@@ -25,7 +27,7 @@ jobs:
 
   record:
     name: Assemble verification record
-    needs: [packages, macos, ios, linux-webview, windows-webview, postgres-inbox]
+    needs: [packages, android, macos, ios, linux-webview, windows-webview, postgres-inbox]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -41,10 +43,17 @@ jobs:
           pattern: pqc-check-*
           path: receipts
           digest-mismatch: error
+      - name: Download the verified Android AAR by artifact ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.android.outputs.artifact-id }}
+          path: android-candidate
+          merge-multiple: true
+          digest-mismatch: error
       - name: Check completeness and write archive checksums
         env:
           PQC_JOB_RESULTS: ${{ toJSON(needs) }}
-        run: node nodejs/packaging/candidate.mjs receipts verification
+        run: node nodejs/packaging/candidate.mjs receipts android-candidate verification
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pqc-verification-${{ github.sha }}-${{ github.run_attempt }}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -37,9 +38,9 @@ export function recordConsumer(path, sha256, artifactId, output) {
   writeFileSync(output, json({ ...run, target, node: process.versions.node, artifactId, archive, sha256 }));
 }
 
-export function assemble(directory, run, jobs) {
+export function assemble(directory, androidDirectory, run, jobs) {
   const checks = {};
-  for (const name of ['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox']) {
+  for (const name of ['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox', 'android']) {
     assert.equal(jobs[name]?.result, 'success', 'required CI job: ' + name);
     checks[name] = jobs[name].result;
   }
@@ -71,14 +72,27 @@ export function assemble(directory, run, jobs) {
     ids.add(artifact.artifactId);
     return { target, ...artifact, artifactUrl: `${run.runUrl}/artifacts/${artifact.artifactId}`, consumers };
   });
-  return { schemaVersion: 1, package: pkg.name, version: pkg.version, ...run, checks, archives };
+  const { 'artifact-id': artifactId, sha256, attempt } = jobs.android.outputs;
+  assert.match(artifactId, id);
+  assert.ok(!ids.has(artifactId), 'Android artifact ID reused by a Node archive');
+  assert.match(attempt, id);
+  assert.ok(BigInt(attempt) <= BigInt(run.attempt), 'future Android run attempt');
+  assert.match(sha256, hexDigest);
+  const aar = 'library-release.aar';
+  assert.deepEqual(readdirSync(androidDirectory), [aar], 'expected the release AAR artifact');
+  const digest = createHash('sha256').update(readFileSync(join(androidDirectory, aar))).digest('hex');
+  assert.equal(digest, sha256, 'downloaded AAR differs from the verified Android build');
+  const android = { target: 'arm64-v8a', filename: aar, sha256: digest, artifactId,
+    artifactUrl: `${run.runUrl}/artifacts/${artifactId}`, attemptUrl: `${run.runUrl}/attempts/${attempt}` };
+  return { schemaVersion: 1, package: pkg.name, version: pkg.version, ...run, checks, archives, android };
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const [directory, output] = process.argv.slice(2);
-  if (process.argv.length !== 4) throw new Error('Usage: node candidate.mjs RECEIPTS OUTPUT_DIR');
-  const report = assemble(directory, context(), JSON.parse(process.env.PQC_JOB_RESULTS));
+  const [directory, androidDirectory, output] = process.argv.slice(2);
+  if (process.argv.length !== 5) throw new Error('Usage: node candidate.mjs RECEIPTS ANDROID_ARTIFACT_DIR OUTPUT_DIR');
+  const report = assemble(directory, androidDirectory, context(), JSON.parse(process.env.PQC_JOB_RESULTS));
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'verification.json'), json(report));
-  writeFileSync(join(output, 'SHA256SUMS'), report.archives.map(a => a.sha256 + '  ' + a.filename + '\n').join(''));
+  const packages = [...report.archives, report.android];
+  writeFileSync(join(output, 'SHA256SUMS'), packages.map(a => a.sha256 + '  ' + a.filename + '\n').join(''));
 }

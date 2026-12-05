@@ -1,5 +1,7 @@
 # PQC Kit
 
+PQC Kit 是一个密码学库，让使用不同语言开发的应用和服务器能够交换加密消息、验证数字签名。它结合传统密码学与后量子密码学（PQC），也支持通过挑战应答验证已注册设备的身份。
+
 [English](README.md) · [日本語](README.ja.md) · 简体中文
 
 可以在 Swift 中加密消息，在 Node.js 中解密，也可以在 Rust 中签名，由 iOS 应用验证。包含 Android Java 在内的五个软件包共用一种二进制格式。加密采用 X-Wing（ML-KEM-768 与 X25519）、HKDF-SHA384 和 AES-256-GCM。验证签名时，Ed25519 和 ML-DSA-65 必须同时通过。
