@@ -1,6 +1,8 @@
 FROM rust:1.100.0-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY login/Cargo.toml login/
+COPY login/src/main.rs login/src/
 COPY rust/Cargo.toml rust/
 COPY rust/src/ rust/src/
 COPY rust/tests/postgres_inbox.rs rust/tests/

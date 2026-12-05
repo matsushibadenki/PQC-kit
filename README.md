@@ -8,6 +8,8 @@ Encrypt a message for a recipient or verify who signed it from Swift, Android Ja
 
 A recipient keyring publishes the current public key and opens messages for retained keys after rotation.
 
+To log in with an enrolled device, run the Rust HTTP service and Node.js client. [Device login quick start](docs/LOGIN.md)
+
 ## How the packages fit together
 
 ```mermaid

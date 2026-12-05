@@ -1,6 +1,10 @@
 **
 !Cargo.toml
 !Cargo.lock
+!login/
+!login/Cargo.toml
+!login/src/
+!login/src/main.rs
 !rust/
 !rust/Cargo.toml
 !rust/src/

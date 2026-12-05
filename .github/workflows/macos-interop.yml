@@ -9,6 +9,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust/**'
+      - 'login/**'
       - 'swift/**'
       - 'nodejs/**'
       - 'tests/**'
@@ -62,6 +63,11 @@ jobs:
           npm --prefix nodejs run build
           npm --prefix nodejs test
           cargo test --locked -p pqc-kit --test device_auth node_client_exchange -- --ignored --exact
+      - name: Test HTTP device login and logout
+        run: |
+          cargo test --locked -p pqc-login
+          cargo build --locked -p pqc-login
+          node --test login/login.test.mjs
       - name: Test Swift X-Wing vectors and exchange with Node
         run: node tests/interop.mjs
       - name: Authenticate Swift device responses in a live Rust login
