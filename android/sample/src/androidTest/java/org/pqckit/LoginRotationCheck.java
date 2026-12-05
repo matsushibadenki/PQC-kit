@@ -23,7 +23,7 @@ import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Keep the old ticket, proof and bearer in the instrumentation process across the operator's rotation. */
+/** Exercise login rotation across two app processes against the same running Rust service. */
 public final class LoginRotationCheck {
     private static final String ACCOUNT = "android-login";
 
@@ -32,6 +32,13 @@ public final class LoginRotationCheck {
         final byte[] data;
 
         Reply(String attempt, byte[] data) { this.attempt = attempt; this.data = data; }
+        JSONObject checkpoint() throws Exception {
+            return new JSONObject().put("attempt", attempt).put("challenge", new String(data, StandardCharsets.UTF_8));
+        }
+        static Reply restore(JSONObject state) throws Exception {
+            return new Reply(state.getString("attempt"), state.getString("challenge").getBytes(StandardCharsets.UTF_8));
+        }
+
         JSONObject json() throws Exception { return new JSONObject(new String(data, StandardCharsets.UTF_8)); }
     }
 
@@ -101,11 +108,9 @@ public final class LoginRotationCheck {
         }
     }
 
-    public static void run(Instrumentation test, String origin, String run, byte[] seed) throws Exception {
-        if (!run.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("Invalid run ID");
+    public static void prepare(Instrumentation test, String origin, String run, byte[] seed) throws Exception {
         Activity activity = LoginApprovalCheck.launch(test);
-        File failed = new File(activity.getFilesDir(), "rotate-failed-" + run);
-        File committed = new File(activity.getFilesDir(), "rotated-" + run);
+        RotationCheckpoint checkpoint = new RotationCheckpoint(activity, run);
         DeviceSignerStore store = new DeviceSignerStore(activity);
         byte[] oldKey = PqcKit.signerPublicKey(seed);
         byte[] replacement = null;
@@ -143,30 +148,61 @@ public final class LoginRotationCheck {
             checkSession(origin, session);
             String sessionBeforeCommit = redeem(store, oldKey, beforeCommit, origin);
             checkSession(origin, sessionBeforeCommit);
-            awaitOperator(test, failed, "rotate_to", Base64.encodeToString(replacement, Base64.NO_WRAP));
-            for (String token : new String[]{session, sessionAfterCancel, sessionBeforeCommit}) {
-                checkSession(origin, token);
-            }
-            String sessionAfterFailure = redeem(store, oldKey, afterFailedRotation, origin);
-            checkSession(origin, sessionAfterFailure);
-            // The operator retries with its saved public record. The candidate seed has already been cleared.
-            awaitOperator(test, committed, "retry_rotation", "ready");
+            checkpoint.write(new JSONObject().put("origin", origin).put("pid", android.os.Process.myPid())
+                    .put("oldKey", Base64.encodeToString(oldKey, Base64.NO_WRAP))
+                    .put("newKey", Base64.encodeToString(replacement, Base64.NO_WRAP))
+                    .put("sessions", new JSONArray(Arrays.asList(session, sessionAfterCancel, sessionBeforeCommit)))
+                    .put("start", new String(start, StandardCharsets.UTF_8))
+                    .put("beforeRetry", afterFailedRotation.checkpoint()).put("afterCommit", afterCommit.checkpoint()));
+            Bundle status = new Bundle();
+            status.putString("rotate_to", Base64.encodeToString(replacement, Base64.NO_WRAP));
+            test.sendStatus(1, status);
+            // The host waits for the rollback, then force-stops this live process.
+            Thread.sleep(30000);
+            throw new AssertionError("Host did not force-stop the preparation process");
+        } finally {
+            Arrays.fill(seed, (byte) 0);
+            test.runOnMainSync(activity::finish);
+            checkpoint.remove();
+            store.remove(oldKey);
+            if (replacement != null) store.remove(replacement);
+        }
+    }
+
+    public static void resume(Instrumentation test, String origin, String run) throws Exception {
+        Activity activity = LoginApprovalCheck.launch(test);
+        JSONObject state = new RotationCheckpoint(activity, run).take();
+        if (state.getInt("pid") == android.os.Process.myPid() || !origin.equals(state.getString("origin"))) {
+            throw new AssertionError("Expected a new process and the original login service");
+        }
+        File committed = new File(activity.getFilesDir(), "rotated-" + run);
+        DeviceSignerStore store = new DeviceSignerStore(activity);
+        byte[] oldKey = Base64.decode(state.getString("oldKey"), Base64.NO_WRAP);
+        byte[] replacement = Base64.decode(state.getString("newKey"), Base64.NO_WRAP);
+        try {
+            JSONArray sessions = state.getJSONArray("sessions");
+            for (int i = 0; i < sessions.length(); i++) checkSession(origin, sessions.getString(i));
+            Reply beforeRetry = Reply.restore(state.getJSONObject("beforeRetry"));
+            String sessionAfterRestart = redeem(store, oldKey, beforeRetry, origin);
+            checkSession(origin, sessionAfterRestart);
+            sessions.put(sessionAfterRestart);
+            awaitOperator(test, committed, "retry_rotation", Base64.encodeToString(replacement, Base64.NO_WRAP));
+            Reply afterCommit = Reply.restore(state.getJSONObject("afterCommit"));
+            byte[] start = state.getString("start").getBytes(StandardCharsets.UTF_8);
 
             // Keep the old local key until the server has rejected its otherwise valid proof and bearer.
             byte[] proof = store.respond(oldKey, afterCommit.data, ACCOUNT, origin);
             request(origin, "/login/verify", afterCommit.attempt, proof, 401);
-            for (String token : new String[]{session, sessionAfterCancel, sessionBeforeCommit, sessionAfterFailure}) {
-                request(origin, "/me", token, null, 401);
+            for (int i = 0; i < sessions.length(); i++) {
+                request(origin, "/me", sessions.getString(i), null, 401);
             }
             request(origin, "/login/challenge", null, start, 401);
             LoginApprovalCheck.checkLogins(test, activity, origin, replacement, "approve", "approve_again", "cancel_again");
         } finally {
-            Arrays.fill(seed, (byte) 0);
             test.runOnMainSync(activity::finish);
-            failed.delete();
             committed.delete();
             store.remove(oldKey);
-            if (replacement != null) store.remove(replacement);
+            store.remove(replacement);
         }
     }
 }

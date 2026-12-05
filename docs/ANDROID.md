@@ -64,15 +64,15 @@ python3 android/test-login-approval.py --rotate emulator-5554
 
 On the API 36.1 emulator, the legacy key obtained one session and four single-use challenges before the first prompt. Cancelling the new key’s first save left the Keystore keys unchanged. The original session and a pre-issued challenge worked both after cancellation and after saving the same candidate on retry.
 
-The first server-side `rotate` then failed on its final audit write. The disposable database rejected the write with SQLSTATE 23514 and rolled back the transaction. The old key remained registered, all three existing sessions worked, and a third pre-issued challenge produced a fourth usable session. After removing the test constraint, the operator retried with the same public enrollment file. Only this commit recorded a rotation. The remaining challenge and all four old-key sessions returned 401 before expiry. Two new-key logins succeeded with separate PIN confirmations, and cancelling the third produced no signature or session.
+The first server-side `rotate` then failed on its final audit write. The disposable database rejected the write with SQLSTATE 23514 and rolled back the transaction. The runner then force-stopped the Android app, checked that its process had exited, and launched it under a different PID. The restarted app used all three existing sessions and signed a pre-restart challenge with the old stored key to obtain a fourth usable session. The instrumentation carried the HTTP credentials across the restart in a one-use encrypted test file, along with the two public keys. The replacement public key and the SHA-256 digest of its encrypted signer record matched across the restart. The operator removed the test constraint and retried using the same public enrollment file. Only this commit recorded a rotation. The remaining challenge and all four old-key sessions returned 401 before expiry. Two new-key logins succeeded with separate PIN confirmations, and cancelling the third produced no signature or session.
 
 API 36.1エミュレータで、最初の確認画面を開く前に旧鍵のセッション1件と使い切りのチャレンジ4件を取得しました。最初の新鍵保存を取り消してもKeystoreの鍵一覧は変わりませんでした。取消後と、同じ新鍵の保存を再試行して成功した後の両方で、元のセッションと発行済みチャレンジを利用できました。
 
-続くサーバー側の `rotate` では、検証用データベースの制約により最後の監査記録の書き込みが失敗し（SQLSTATE 23514）、トランザクションがロールバックされました。旧鍵の登録と既存セッション3件は有効で、発行済みの3件目のチャレンジから4件目のセッションも取得できました。制約を解除し、同じ公開鍵登録ファイルで再試行すると、切り替えの監査記録が1件だけ確定しました。その後、残りのチャレンジへの応答と旧鍵の全4セッションは期限前に401になりました。新鍵でのログインは2回とも個別のPIN承認で成功し、3回目の取消では署名もセッション発行もありませんでした。
+続くサーバー側の `rotate` では、検証用データベースの制約により最後の監査記録の書き込みが失敗し（SQLSTATE 23514）、トランザクションがロールバックされました。Androidアプリを強制停止し、元のプロセスの終了と別PIDでの起動を確認しました。再起動後も既存セッション3件を利用でき、停止前のチャレンジに保存済みの旧鍵で署名して4件目のセッションを取得できました。検証用に、HTTP認証情報と新旧の公開鍵は使い切りの暗号化ファイルで引き継ぎました。新鍵の公開鍵と暗号化済みの署名鍵ファイルのSHA-256は再起動前後で一致しました。制約を解除し、同じ公開鍵登録ファイルで再試行すると、切り替えの監査記録が1件だけ確定しました。その後、残りのチャレンジへの応答と旧鍵の全4セッションは期限前に401になりました。新鍵でのログインは2回とも個別のPIN承認で成功し、3回目の取消では署名もセッション発行もありませんでした。
 
 在 API 36.1 模拟器上，旧密钥在首次系统提示前取得一个会话和四个一次性挑战。取消首次保存新密钥后，Keystore 中的密钥列表保持不变。取消后和重新保存同一新密钥成功后，原会话和预先签发的挑战都可以使用。
 
-随后，测试数据库的约束使服务端 `rotate` 在最后写入审计记录时失败（SQLSTATE 23514），事务随即回滚。旧密钥仍处于登记状态，已有的三个会话均可使用，第三个预先签发的挑战也成功换取了第四个会话。移除测试约束后，管理员使用同一份公钥登记文件重试，最终只提交了一条轮换审计记录。此后，剩余挑战的应答和旧密钥的全部四个会话均在到期前返回 401。新密钥连续两次登录各自通过系统 PIN 验证，取消第三次登录后没有签名或签发会话。
+随后，测试数据库的约束使服务端 `rotate` 在最后写入审计记录时失败（SQLSTATE 23514），事务随即回滚。测试强制停止 Android 应用，确认原进程已退出，再以不同的 PID 启动。重启后，应用仍可使用已有的三个会话，并用已保存的旧密钥对重启前的挑战签名，取得第四个可用会话。测试通过一次性加密文件传递 HTTP 凭据和两把公钥。重启前后，新公钥和加密签名密钥文件的 SHA-256 摘要均一致。移除测试约束后，管理员使用同一份公钥登记文件重试，最终只提交了一条轮换审计记录。此后，剩余挑战的应答和旧密钥的全部四个会话均在到期前返回 401。新密钥连续两次登录各自通过系统 PIN 验证，取消第三次登录后没有签名或签发会话。
 
 ## Build and install · ビルドと導入 · 构建与接入
 

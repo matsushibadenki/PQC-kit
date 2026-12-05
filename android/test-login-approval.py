@@ -1,5 +1,6 @@
 """Drive real OS prompts on an unlocked, disposable emulator with a known test PIN."""
 import argparse
+import base64
 from collections import Counter
 from contextlib import ExitStack
 import http.client
@@ -35,6 +36,15 @@ adb = [str(Path(sdk) / "platform-tools/adb") if sdk else "adb", "-s", args.seria
 
 def device(*command):
     return subprocess.check_output(adb + list(command), text=True, timeout=30).strip()
+
+
+def saved_signer_digest(key_id):
+    suffix = base64.urlsafe_b64encode(bytes.fromhex(key_id)).decode("ascii").rstrip("=")
+    record = "no_backup/org.pqckit.device-signer.v1." + suffix
+    digest = device("shell", "run-as", "org.pqckit.sample", "sha256sum", record).split()[0]
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise RuntimeError("Could not fingerprint the encrypted signer record")
+    return digest
 
 
 def answer(step):
@@ -101,6 +111,21 @@ def stop(process):
     process.wait(timeout=10)
 
 
+def instrument(stack, origin, extras):
+    runner = subprocess.Popen(adb + ["shell", "am", "instrument", "-w", "-e", "loginOrigin", origin, *extras,
+        "org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation"], stdout=subprocess.PIPE, text=True)
+    stack.callback(stop, runner)
+    lines = queue.Queue()
+
+    def read_lines():
+        for line in runner.stdout:
+            lines.put(line.strip())
+        lines.put(None)
+
+    threading.Thread(target=read_lines, daemon=True).start()
+    return runner, lines
+
+
 def check_counts(challenges, proofs, session_reads, *, rejected_sessions=0):
     expected = Counter({("/login/challenge", 200): challenges, ("/login/verify", 200): proofs, ("/me", 200): session_reads})
     if rejected_sessions:
@@ -142,18 +167,8 @@ with ExitStack() as stack:
     stack.callback(device, "reverse", "--remove", f"tcp:{port}")
     for apk in ("debug/sample-debug.apk", "androidTest/debug/sample-debug-androidTest.apk"):
         device("install", "-r", "-t", str(root / "android/sample/build/outputs/apk" / apk))
-    runner = subprocess.Popen(adb + ["shell", "am", "instrument", "-w", "-e", "loginOrigin", origin, *instrumentation_args,
-        "org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation"], stdout=subprocess.PIPE, text=True)
     stack.callback(device, "shell", "am", "force-stop", "org.pqckit.sample")
-    stack.callback(stop, runner)
-    lines = queue.Queue()
-
-    def read_lines():
-        for line in runner.stdout:
-            lines.put(line.strip())
-        lines.put(None)
-
-    threading.Thread(target=read_lines, daemon=True).start()
+    runner, lines = instrument(stack, origin, instrumentation_args)
     expected_steps = iter(["cancel_enroll", "enroll", "rotate", "retry", "approve", "approve_again", "cancel_again"] if args.rotate else
                           ["enroll", "cancel", "approve", "cancel_again"])
     result = []
@@ -162,12 +177,28 @@ with ExitStack() as stack:
             if not args.rotate or next(expected_steps, None) != "rotate":
                 raise RuntimeError("Unexpected rotation request")
             check_counts(5, 3, 5)
-            registry.fail_rotation(line.partition("=")[2])
-            device("shell", "run-as", "org.pqckit.sample", "touch", "files/rotate-failed-" + run_id)
+            candidate = line.partition("=")[2]
+            registry.fail_rotation(candidate)
+            saved_digest = saved_signer_digest(registry.new_id)
+            original_pid = device("shell", "pidof", "-s", "org.pqckit.sample")
+            if not original_pid.isdecimal():
+                raise RuntimeError("Missing live preparation process")
+            device("shell", "am", "force-stop", "org.pqckit.sample")
+            runner.wait(timeout=15)
+            stopped = subprocess.run(adb + ["shell", "pidof", "org.pqckit.sample"], capture_output=True)
+            if stopped.returncode != 1 or stopped.stdout.strip():
+                raise RuntimeError("Preparation process survived force-stop")
+            runner, lines = instrument(stack, origin, [*instrumentation_args, "-e", "resumeRotation", "true"])
             continue
-        if line == "INSTRUMENTATION_STATUS: retry_rotation=ready":
+        if line.startswith("INSTRUMENTATION_STATUS: retry_rotation="):
             if not args.rotate or next(expected_steps, None) != "retry":
                 raise RuntimeError("Unexpected rotation retry")
+            if line.partition("=")[2] != candidate or saved_signer_digest(registry.new_id) != saved_digest:
+                raise RuntimeError("Restored replacement public key or encrypted record changed")
+            resumed_pid = device("shell", "pidof", "-s", "org.pqckit.sample")
+            if not resumed_pid.isdecimal() or resumed_pid == original_pid:
+                raise RuntimeError("Rotation retry requires a new app process")
+            print(f"Android process {original_pid} stopped; {resumed_pid} redeemed the original credentials.", flush=True)
             check_counts(5, 4, 9)
             old_deadline = registry.retry_rotation()
             device("shell", "run-as", "org.pqckit.sample", "touch", "files/rotated-" + run_id)
