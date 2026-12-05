@@ -102,9 +102,9 @@ PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login 
 
 **Rotate a device key · 端末鍵の切り替え · 轮换设备密钥**
 
-- On the device, generate a fresh key for the same account in a new directory. Give the operator its public `enrollment.json` through the trusted enrollment channel. On one host, run `rotate` with the old key ID and the new record. It prints the new key ID after commit. All hosts can then authenticate the new key. Outstanding challenges and sessions for the old key expire immediately. If the replacement key is already registered to this account and audience, the whole operation rolls back.
-- 端末で同じアカウント用の鍵を新しいディレクトリに生成し、公開情報の `enrollment.json` を信頼済みの経路で管理者に渡します。管理者は1台のホストで、旧鍵IDと新しい登録ファイルを指定して `rotate` を実行します。成功すると新鍵IDが表示され、全ホストで新鍵によるログインが可能になります。旧鍵の未使用チャレンジと既存セッションは同時に失効します。切り替え先の鍵が同じアカウント・サービスに登録済みの場合は、操作全体が取り消されます。
-- 在设备的新目录中为同一账户生成新密钥，通过可信登记渠道将公开的 `enrollment.json` 交给管理员。在一台主机上使用旧密钥 ID 和新登记文件执行 `rotate`。提交后命令输出新密钥 ID，所有主机都能使用新密钥登录。旧密钥的待验证挑战和已有会话同时失效。如果新密钥已登记到同一账户和受众，整个操作会回滚。
+- On the device, generate a fresh key for the same account in a new directory. Give the operator its public `enrollment.json` through the trusted enrollment channel. On one host, run `rotate` with the old key ID and the new record. It prints the new key ID after commit. If two hosts rotate the same old key concurrently, one command succeeds and the other exits with `old key is not enrolled for this account and audience`. All hosts can then authenticate the new key. Outstanding challenges and sessions for the old key expire immediately. If the replacement key is already registered to this account and audience, the whole operation rolls back.
+- 端末で同じアカウント用の鍵を新しいディレクトリに生成し、公開情報の `enrollment.json` を信頼済みの経路で管理者に渡します。管理者は1台のホストで、旧鍵IDと新しい登録ファイルを指定して `rotate` を実行します。2台から同じ旧鍵を同時に切り替えると、1件だけが成功し、もう一方は旧鍵が登録されていないというエラーで終了します。成功すると新鍵IDが表示され、全ホストで新鍵によるログインが可能になります。旧鍵の未使用チャレンジと既存セッションは同時に失効します。切り替え先の鍵が同じアカウント・サービスに登録済みの場合は、操作全体が取り消されます。
+- 在设备的新目录中为同一账户生成新密钥，通过可信登记渠道将公开的 `enrollment.json` 交给管理员。在一台主机上使用旧密钥 ID 和新登记文件执行 `rotate`。如果两台主机同时轮换同一旧密钥，只有一个命令成功，另一个因旧密钥已取消登记而失败。提交后命令输出新密钥 ID，所有主机都能使用新密钥登录。旧密钥的待验证挑战和已有会话同时失效。如果新密钥已登记到同一账户和受众，整个操作会回滚。
 
 ```sh
 node login/device.mjs init .pqc-login/device-next alice "$PQC_LOGIN_AUDIENCE"

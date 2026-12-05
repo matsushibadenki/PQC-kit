@@ -1,6 +1,6 @@
 // Starts a fresh database and two independent login hosts on random loopback ports.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import pqc from '../../nodejs/index.cjs';
 
 const directory = await mkdtemp(join(tmpdir(), 'pqc-login-hosts-'));
@@ -226,6 +227,54 @@ async function checkRotation() {
   console.log('Rotation on A enabled fresh logins with the new key on both hosts and invalidated old proofs and sessions.');
 }
 
+async function checkConcurrentRotations() {
+  const old = pqc.Signer.generate();
+  const oldId = operator(a, ['enroll', await copyRecord(a, 'race-old.json', old)]);
+  const hosts = [a, b];
+  const sessions = await Promise.all(hosts.map(host => issue(host, host, old)));
+  const pending = await Promise.all(hosts.map(host => signedAttempt(host, old)));
+  const candidates = await Promise.all(hosts.map(async host => {
+    const key = pqc.Signer.generate();
+    return { key, id: pqc.signerKeyId(key.publicKey).toString('hex'),
+      file: await copyRecord(host, host + '-candidate.json', key) };
+  }));
+
+  const run = promisify(execFile);
+  let rotations;
+  await withGrantGate(async () => {
+    rotations = Promise.allSettled(hosts.map((host, i) => {
+      const args = operatorArgs(host, ['rotate', account, oldId, candidates[i].file], audience);
+      return run('docker', [...composeArgs, ...args], { env, encoding: 'utf8', timeout: 20000 });
+    }));
+    // One operator holds the admission lock and waits at the grant gate.
+    // The other must contend for the admission lock before either command can commit.
+    await waitForSql("SELECT count(DISTINCT client_addr) FROM pg_stat_activity " +
+      "WHERE usename='login_operator' AND wait_event='advisory'", '2');
+  });
+  const results = await rotations;
+  assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+  const win = results.findIndex(r => r.status === 'fulfilled');
+  const lose = 1 - win;
+  const winner = candidates[win];
+  assert.equal(results[win].value.stdout.trim(), winner.id);
+  assert.equal(results[lose].reason.code, 1);
+  assert.match(results[lose].reason.stderr, /old key is not enrolled/);
+
+  const ids = [oldId, ...candidates.map(c => c.id)].map(id => "decode('" + id + "','hex')");
+  assert.equal(sql("SELECT encode(key_id,'hex') FROM pqc_login.enrollments WHERE audience='" + audience +
+    "' AND account='alice' AND key_id IN (" + ids.join(',') + ")"), winner.id);
+
+  for (const host of hosts) {
+    await checkBoth(await issue(host, host, winner.key), 200);
+    assert.equal((await challengeFor(host, candidates[lose].key)).status, 401);
+    assert.equal((await challengeFor(host, old)).status, 401);
+    for (const proof of pending) assert.equal((await submit(host, proof)).status, 401);
+  }
+  for (const token of sessions) await checkBoth(token, 401);
+  console.log('Concurrent rotations: ' + hosts[win] + ' succeeded and ' + hosts[lose] +
+    ' rejected the stale old key. Both live hosts accepted only the winning candidate and rejected old proofs and sessions.');
+}
+
 try {
   await writeFile(record, JSON.stringify({ account, public_key: signer.publicKey.toString('hex') }));
   compose(['build', a], { stdio: 'inherit' });
@@ -328,6 +377,7 @@ try {
   console.log('Both hosts rejected expired sessions and failed closed when the database denied reads.');
   await checkRevocation();
   await checkRotation();
+  await checkConcurrentRotations();
 } finally {
   try { compose(['down', '--volumes', '--remove-orphans']); }
   finally { await rm(directory, { recursive: true, force: true }); }
