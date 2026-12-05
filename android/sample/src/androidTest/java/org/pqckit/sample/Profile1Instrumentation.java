@@ -1,0 +1,182 @@
+package org.pqckit.sample;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.os.Bundle;
+import android.util.Base64;
+import android.util.Log;
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.UnrecoverableKeyException;
+import java.util.Arrays;
+import javax.crypto.AEADBadTagException;
+import org.pqckit.DeviceSignerStore;
+import org.pqckit.PqcKit;
+
+public final class Profile1Instrumentation extends Instrumentation {
+    private Bundle arguments;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        arguments = args;
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            if (arguments.containsKey("live")) {
+                checkDeviceLogin(result);
+            } else {
+                checkProfile();
+                DeviceSignerStore store = new DeviceSignerStore(getTargetContext());
+                byte[] enrolled = store.save(fixture("signer.seed"));
+                check(Arrays.equals(enrolled, fixture("signer.pub")), "saved signer identity");
+                check(Arrays.equals(enrolled, store.save(fixture("signer.seed"))), "repeat enrollment");
+                result.putString("enrollment", "saved");
+                result.putString("profile1", "passed");
+            }
+            finish(Activity.RESULT_OK, result);
+        } catch (Exception | AssertionError e) {
+            result.putString("failure", Log.getStackTraceString(e));
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private byte[] fixture(String name) throws IOException {
+        try (InputStream in = getContext().getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) != -1;) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private static void check(boolean ok, String operation) {
+        if (!ok) throw new AssertionError(operation);
+    }
+
+    private void checkDeviceLogin(Bundle result) throws Exception {
+        String account = "device-鍵";
+        String audience = "files.example";
+        byte[] seed = fixture("signer.seed");
+        byte[] live = Base64.decode(arguments.getString("live"), Base64.DEFAULT);
+        byte[] frozen = Base64.decode(arguments.getString("frozen"), Base64.DEFAULT);
+        expectRejection(seed, live, "other", audience);
+        expectRejection(seed, live, account, "other.example");
+        expectRejection(PqcKit.newSignerSeed(), live, account, audience);
+        expectRejection(seed, "[]".getBytes(StandardCharsets.UTF_8), account, audience);
+
+        String template = new String(frozen, StandardCharsets.UTF_8);
+        byte[] accented = template.replace(account, "café").getBytes(StandardCharsets.UTF_8);
+        expectRejection(seed, accented, "cafe\u0301", audience);
+        byte[] replacement = template.replace(account, "���").getBytes(StandardCharsets.UTF_8);
+        expectRejection(seed, replacement, "\ud800", audience);
+        String supplementary = "device-🚀";
+        PqcKit.respond(seed, template.replace(account, supplementary).getBytes(StandardCharsets.UTF_8),
+                       supplementary, audience);
+
+        result.putString("frozen", Base64.encodeToString(PqcKit.respond(seed, frozen, account, audience), Base64.NO_WRAP));
+        DeviceSignerStore store = new DeviceSignerStore(getTargetContext());
+        byte[] publicKey = fixture("signer.pub");
+        byte[] response = store.respond(publicKey, live, account, audience);
+        checkStoredSignerFailures(store, publicKey, live, account, audience);
+        result.putString("live", Base64.encodeToString(response, Base64.NO_WRAP));
+    }
+
+    private void checkStoredSignerFailures(DeviceSignerStore store, byte[] publicKey,
+                                           byte[] live, String account, String audience) throws Exception {
+        byte[] id = MessageDigest.getInstance("SHA-256").digest(publicKey);
+        String alias = "org.pqckit.device-signer.v1." + Base64.encodeToString(id,
+                Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+        File record = new File(getTargetContext().getNoBackupFilesDir(), alias);
+        KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+        keys.load(null);
+        check(keys.getKey(alias, null).getEncoded() == null, "wrapping key must be non-exportable");
+        try (RandomAccessFile file = new RandomAccessFile(record, "rw")) {
+            long offset = file.length() - 1;
+            file.seek(offset);
+            int original = file.readUnsignedByte();
+            file.seek(offset);
+            file.write(original ^ 1);
+            try {
+                store.respond(publicKey, live, account, audience);
+                throw new AssertionError("modified record accepted");
+            } catch (AEADBadTagException expected) {
+                // GCM rejected the modified tag.
+            } finally {
+                file.seek(offset);
+                file.write(original);
+            }
+        }
+        store.respond(publicKey, live, account, audience);
+        keys.deleteEntry(alias);
+        try {
+            store.respond(publicKey, live, account, audience);
+            throw new AssertionError("missing wrapping key accepted");
+        } catch (UnrecoverableKeyException expected) {
+            check(!keys.containsAlias(alias), "restore recreated missing key");
+        } finally {
+            check(record.delete(), "test record cleanup");
+        }
+    }
+
+    private static void expectRejection(byte[] seed, byte[] challenge, String account, String audience) {
+        try {
+            PqcKit.respond(seed, challenge, account, audience);
+            throw new AssertionError("Unexpected device response");
+        } catch (GeneralSecurityException expected) {
+            // No signed response was returned.
+        }
+    }
+
+    private void checkProfile() throws Exception {
+        byte[] recipient = fixture("recipient.seed");
+        byte[] signer = fixture("signer.seed");
+        byte[] pub = fixture("signer.pub");
+        byte[] envelope = fixture("envelope.bin");
+        byte[] signature = fixture("signature.bin");
+        byte[] message = fixture("plaintext.bin");
+        check(Arrays.equals(PqcKit.recipientPublicKey(recipient), fixture("recipient.pub")), "recipient key");
+        check(Arrays.equals(PqcKit.signerPublicKey(signer), pub), "signer key");
+        check(Arrays.equals(PqcKit.open(recipient, envelope), message), "frozen envelope");
+        check(PqcKit.verify(pub, envelope, signature), "frozen signature");
+        // Return independently randomized artifacts for verification by the host's Rust core.
+        byte[] reply = PqcKit.seal(fixture("recipient.pub"), message);
+        try (OutputStream out = getTargetContext().openFileOutput("android.envelope", 0)) {
+            out.write(reply);
+        }
+        try (OutputStream out = getTargetContext().openFileOutput("android.signature", 0)) {
+            out.write(PqcKit.sign(signer, reply));
+        }
+        for (int i : new int[]{6, 70}) {
+            signature[i] ^= 1;
+            check(!PqcKit.verify(pub, envelope, signature), "modified signature component");
+            signature[i] ^= 1;
+        }
+        envelope[envelope.length - 1] ^= 1;
+        try {
+            PqcKit.open(recipient, envelope);
+            throw new AssertionError("modified envelope accepted");
+        } catch (GeneralSecurityException expected) { /* authenticated decryption failed */ }
+
+        check(Arrays.equals(Profile1Example.roundTrip(message), message), "fresh binary document");
+        check(Profile1Example.roundTrip(new byte[0]).length == 0, "empty document");
+        try {
+            PqcKit.sign(new byte[63], message);
+            throw new AssertionError("short signing seed accepted");
+        } catch (GeneralSecurityException expected) { /* invalid key */ }
+        try {
+            PqcKit.verify(pub, null, signature);
+            throw new AssertionError("null message accepted");
+        } catch (NullPointerException expected) { /* null differs from an empty message */ }
+    }
+}

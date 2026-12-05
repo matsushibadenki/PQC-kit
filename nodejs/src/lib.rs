@@ -1,8 +1,9 @@
 use napi::{
     Env, Error, Result, Task,
-    bindgen_prelude::{AsyncTask, Buffer, ClassInstance, ToNapiValue, TypeName},
+    bindgen_prelude::{AsyncTask, Buffer, ClassInstance, ToNapiValue, TypeName, Utf16String},
 };
 use napi_derive::napi;
+use pqc_kit::device_auth::Challenge;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -126,6 +127,27 @@ impl RecipientKeyring {
 #[napi]
 pub struct Signer(Arc<pqc_kit::Signer>);
 
+fn device_response(
+    signer: &pqc_kit::Signer,
+    json: &[u8],
+    account: Utf16String,
+    audience: Utf16String,
+) -> Result<Buffer> {
+    let challenge = Challenge::from_json(json)
+        .map_err(|_| Error::from_reason("invalid device challenge JSON"))?;
+    // Reject unpaired JS surrogates instead of replacing them in a trusted identity.
+    let context = |value: &Utf16String| {
+        String::from_utf16(value)
+            .map_err(|_| Error::from_reason("invalid device authentication context"))
+    };
+    let response = challenge
+        .respond(signer, &context(&account)?, &context(&audience)?)
+        .map_err(|e| Error::from_reason(e.to_string()))?;
+    serde_json::to_vec(&response)
+        .map(Into::into)
+        .map_err(|e| Error::from_reason(e.to_string()))
+}
+
 #[napi]
 impl Signer {
     #[napi(factory)]
@@ -164,6 +186,28 @@ impl Signer {
         let signer = Arc::clone(&self.0);
         let message = Zeroizing::new(message.to_vec());
         work(move || signer.sign(&message).map(Into::into).map_err(failure))
+    }
+
+    #[napi]
+    pub fn respond(
+        &self,
+        challenge_json: &[u8],
+        expected_account: Utf16String,
+        expected_audience: Utf16String,
+    ) -> Result<Buffer> {
+        device_response(&self.0, challenge_json, expected_account, expected_audience)
+    }
+
+    #[napi]
+    pub fn respond_async(
+        &self,
+        challenge_json: &[u8],
+        expected_account: Utf16String,
+        expected_audience: Utf16String,
+    ) -> AsyncTask<CryptoTask<Buffer>> {
+        let signer = Arc::clone(&self.0);
+        let json = challenge_json.to_vec();
+        work(move || device_response(&signer, &json, expected_account, expected_audience))
     }
 }
 

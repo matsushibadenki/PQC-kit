@@ -9,6 +9,21 @@ macro_rules! fixture {
 }
 
 #[test]
+#[ignore = "run android/test-emulator.py to obtain an installed Java consumer's reply"]
+fn android_profile1_reply() {
+    let dir = std::path::PathBuf::from(std::env::var_os("PQC_ANDROID_EXCHANGE").unwrap());
+    let envelope = std::fs::read(dir.join("android.envelope")).unwrap();
+    let signature = std::fs::read(dir.join("android.signature")).unwrap();
+    assert_ne!(envelope, fixture!("envelope.bin").as_slice());
+    assert!(verify(fixture!("signer.pub"), &envelope, &signature));
+    let recipient = Recipient::from_seed(fixture!("recipient.seed")).unwrap();
+    assert_eq!(
+        recipient.open(&envelope).unwrap(),
+        fixture!("plaintext.bin").as_slice()
+    );
+}
+
+#[test]
 fn frozen_profile_survives_recipient_rotation() {
     let old = Recipient::from_seed(fixture!("recipient.seed")).unwrap();
     let signer = Signer::from_seed(fixture!("signer.seed")).unwrap();

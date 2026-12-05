@@ -61,6 +61,7 @@ jobs:
         run: |
           npm --prefix nodejs run build
           npm --prefix nodejs test
+          cargo test --locked -p pqc-kit --test device_auth node_client_exchange -- --ignored --exact
       - name: Test Swift X-Wing vectors and exchange with Node
         run: node tests/interop.mjs
       - name: Authenticate Swift device responses in a live Rust login

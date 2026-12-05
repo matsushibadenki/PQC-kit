@@ -2,7 +2,7 @@
 
 English · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
-Encrypt a message for a recipient or verify who signed it from Swift, Node.js, Rust or Tauri 2. All four packages use the same binary format. Encryption uses X-Wing (ML-KEM-768 and X25519), HKDF-SHA384 and AES-256-GCM. Verification requires both Ed25519 and ML-DSA-65 signatures.
+Encrypt a message for a recipient or verify who signed it from Swift, Android Java, Node.js, Rust or Tauri 2. All five packages use the same binary format. Encryption uses X-Wing (ML-KEM-768 and X25519), HKDF-SHA384 and AES-256-GCM. Verification requires both Ed25519 and ML-DSA-65 signatures.
 
 A recipient keyring publishes the current public key and opens messages for retained keys after rotation.
 
@@ -12,6 +12,7 @@ A recipient keyring publishes the current public key and opens messages for reta
 flowchart TD
     Swift["Swift · PQCKit"] --> Apple["Apple CryptoKit"]
     Node["Node.js<br/>Node-API"] --> Rust["Rust · pqc-kit"]
+    Android["Android Java · JNI"] --> Rust
     App["Rust API"] --> Rust
     View["Tauri 2 WebView"] -->|"command + document handle"| Plugin["Rust plugin<br/>Documents and keys"]
     Plugin -->|"reply to calling WebView"| View
@@ -40,6 +41,7 @@ sequenceDiagram
 | Package | Integration |
 | --- | --- |
 | [Swift](swift/) | Add the local Swift package to an iOS 26+ or macOS 26+ target. CryptoKit handles all cryptography. |
+| [Android Java](android/) | Add the arm64-v8a AAR as a file dependency. [Build, Java API and Keystore storage](docs/ANDROID.md) |
 | [Node.js](nodejs/) | Install the archive for your OS and Node CPU architecture with npm. Includes TypeScript declarations. |
 | [Rust](rust/) | Add `pqc-kit` as a Cargo path dependency. |
 | [Tauri 2](tauri2/) | Register the Rust plugin and grant commands to selected webviews. The frontend works with document handles. |
@@ -52,4 +54,4 @@ npm --prefix nodejs run pack:native
 
 The application authenticates public keys and protects exported private seeds. Anyone with the recipient’s public key can encrypt to it. Verify a detached signature when the sender’s identity matters. This initial protocol has not undergone independent security review.
 
-[Integration examples](docs/USAGE.md) · [Swift and Rust device login](docs/DEVICE-AUTH.md) · [Profile and binary format](docs/DESIGN.md) · [Roadmap and validation](docs/ROADMAP.md) · [MIT license](LICENSE)
+[Integration examples](docs/USAGE.md) · [Android Java, Swift, Node.js and Rust device login](docs/DEVICE-AUTH.md) · [Profile and binary format](docs/DESIGN.md) · [Roadmap and validation](docs/ROADMAP.md) · [MIT license](LICENSE)

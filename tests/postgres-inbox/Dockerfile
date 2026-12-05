@@ -4,6 +4,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY rust/Cargo.toml rust/
 COPY rust/src/ rust/src/
 COPY rust/tests/postgres_inbox.rs rust/tests/
+COPY android/native/ android/native/
 COPY nodejs/Cargo.toml nodejs/
 COPY nodejs/src/lib.rs nodejs/src/
 COPY tauri2/Cargo.toml tauri2/build.rs tauri2/

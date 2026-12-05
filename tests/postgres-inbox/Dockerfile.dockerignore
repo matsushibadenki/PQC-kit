@@ -20,3 +20,8 @@
 !tests/tauri-webview/
 !tests/tauri-webview/Cargo.toml
 !tests/tauri-webview/main.rs
+!android/
+!android/native/
+!android/native/Cargo.toml
+!android/native/src/
+!android/native/src/lib.rs

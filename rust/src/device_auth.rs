@@ -57,6 +57,16 @@ fn valid_name(value: &str) -> bool {
 }
 
 impl Challenge {
+    /// Decode the v1 JSON object directly from UTF-8, preserving unsigned 64-bit timestamps.
+    #[cfg(feature = "device-auth-json")]
+    pub fn from_json(json: &[u8]) -> Result<Self, AuthError> {
+        // Serde structs also accept positional arrays. Only the named object is a v1 challenge.
+        if json.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(AuthError::InvalidContext);
+        }
+        serde_json::from_slice(json).map_err(|_| AuthError::InvalidContext)
+    }
+
     fn issue(key_id: [u8; 32], now: u64, account: &str, audience: &str) -> Result<Self, AuthError> {
         let mut nonce = [0; 32];
         rand::fill(&mut nonce).map_err(|_| AuthError::Unavailable)?;

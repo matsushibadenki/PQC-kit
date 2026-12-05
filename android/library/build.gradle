@@ -1,0 +1,20 @@
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'org.pqckit'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        minSdk 24
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+    sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('generated/jniLibs')
+}
+
+// Cargo tracks the Rust sources, lockfile and compiler inputs incrementally.
+def nativeBuild = tasks.register('buildRust', Exec) {
+    commandLine 'python3', rootProject.file('build-native.py'),
+            new File(android.sdkDirectory, "ndk/${android.ndkVersion}"),
+            layout.buildDirectory.dir('generated/jniLibs').get().asFile
+}
+tasks.named('preBuild').configure { dependsOn nativeBuild }

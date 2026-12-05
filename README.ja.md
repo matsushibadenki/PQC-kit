@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語 · [简体中文](README.zh-CN.md)
 
-Swiftで暗号化したメッセージをNode.jsで復号したり、Rustで署名したデータをiOSで検証したりできます。4つのパッケージは共通のバイナリ形式を使います。暗号化にはX-Wing（ML-KEM-768とX25519）、HKDF-SHA384、AES-256-GCMを使用します。署名の検証にはEd25519とML-DSA-65の両方の成功が必要です。
+Swiftで暗号化したメッセージをNode.jsで復号したり、Rustで署名したデータをiOSで検証したりできます。Android向けJavaを含む5つのパッケージは共通のバイナリ形式を使います。暗号化にはX-Wing（ML-KEM-768とX25519）、HKDF-SHA384、AES-256-GCMを使用します。署名の検証にはEd25519とML-DSA-65の両方の成功が必要です。
 
 受信鍵を更新するときは、キーリングから現行の公開鍵を配布し、保管した旧鍵で過去の暗号文も開けます。
 
@@ -12,6 +12,7 @@ Swiftで暗号化したメッセージをNode.jsで復号したり、Rustで署�
 flowchart TD
     Swift["Swift · PQCKit"] --> Apple["Apple CryptoKit"]
     Node["Node.js<br/>Node-API"] --> Rust["Rust · pqc-kit"]
+    Android["Android Java · JNI"] --> Rust
     App["Rust API"] --> Rust
     View["Tauri 2 WebView"] -->|"コマンドと文書ハンドル"| Plugin["Rust プラグイン<br/>文書と鍵を保持"]
     Plugin -->|"呼び出し元への応答"| View
@@ -40,6 +41,7 @@ sequenceDiagram
 | パッケージ | 導入方法 |
 | --- | --- |
 | [Swift](swift/) | iOS 26以降・macOS 26以降のターゲットにローカルSwiftパッケージを追加します。暗号処理はCryptoKitが担当します。 |
+| [Android Java](android/) | arm64-v8a向けAARをファイル依存関係に追加します。[ビルド手順・Java API・Keystore保管](docs/ANDROID.md) |
 | [Node.js](nodejs/) | OSとNode.jsのCPUに合うアーカイブをnpmで導入します。TypeScriptの型定義を同梱しています。 |
 | [Rust](rust/) | Cargoのパス依存関係に `pqc-kit` を追加します。 |
 | [Tauri 2](tauri2/) | Rustプラグインを登録し、対象のWebViewにコマンドの権限を付与します。文書はRustに保持し、画面側からはハンドルで操作します。 |
@@ -52,4 +54,4 @@ npm --prefix nodejs run pack:native
 
 公開鍵と本人の対応付け、秘密シードの保管は利用側が担当します。受信者の公開鍵を知っていれば誰でも暗号文を作れるため、送信者を確認する用途には署名検証も使います。初版のプロトコルは第三者によるセキュリティ監査を受けていません。
 
-[組み込み例](docs/USAGE.md) · [SwiftとRustのデバイス認証](docs/DEVICE-AUTH.md) · [設計とバイナリ形式](docs/DESIGN.md) · [ロードマップと検証状況](docs/ROADMAP.md) · [MITライセンス](LICENSE)
+[組み込み例](docs/USAGE.md) · [Android Java・Swift・Node.js・Rustのデバイス認証](docs/DEVICE-AUTH.md) · [設計とバイナリ形式](docs/DESIGN.md) · [ロードマップと検証状況](docs/ROADMAP.md) · [MITライセンス](LICENSE)

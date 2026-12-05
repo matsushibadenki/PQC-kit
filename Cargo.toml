@@ -1,4 +1,4 @@
 [workspace]
-members = ["rust", "nodejs", "tauri2", "tests/tauri-webview"]
+members = ["rust", "android/native", "nodejs", "tauri2", "tests/tauri-webview"]
 default-members = ["rust"]
 resolver = "2"

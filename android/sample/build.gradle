@@ -1,0 +1,17 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'org.pqckit.sample'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.pqckit.sample'
+        minSdk 24
+        targetSdk 35
+        testInstrumentationRunner 'org.pqckit.sample.Profile1Instrumentation'
+    }
+    sourceSets.androidTest.assets.srcDir rootProject.file('../swift/Tests/PQCKitTests/Profile1')
+}
+
+// Consume the actual distributable AAR, including its JNI library and R8 rules.
+def aar = files(project(':library').layout.buildDirectory.file('outputs/aar/library-release.aar'))
+dependencies { implementation aar.builtBy(':library:bundleReleaseAar') }

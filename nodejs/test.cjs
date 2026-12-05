@@ -136,3 +136,52 @@ test('the event loop advances while concurrent signing requests are outstanding'
     clearImmediate(tick);
   }
 });
+
+test('device responses preserve exact u64 times and snapshot the raw JSON', async () => {
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const fixture = require('../rust/tests/vectors/device-auth-v1.json');
+  const signer = Signer.fromSeed(readFileSync(join(__dirname, '../swift/Tests/PQCKitTests/Profile1/signer.seed')));
+  const { challenge } = fixture;
+  const expires = (1n << 64n) - 1n;
+  const issued = expires - 120n;
+  const json = JSON.stringify(challenge)
+    .replace('"issued_at":1700000000', '"issued_at":' + issued)
+    .replace('"expires_at":1700000120', '"expires_at":' + expires);
+  const bytes = Buffer.from(fixture.signing_bytes_hex, 'hex');
+  const timeOffset = Buffer.byteLength('PQC-Kit/device-auth\0') + 1 + 32 + 32;
+  bytes.writeBigUInt64BE(issued, timeOffset);
+  bytes.writeBigUInt64BE(expires, timeOffset + 8);
+  const frame = Buffer.from('!' + json + '!');
+  const input = frame.subarray(1, -1);
+  const sync = signer.respond(input, challenge.account, challenge.audience);
+  const async = signer.respondAsync(input, challenge.account, challenge.audience);
+  frame.fill(0);
+  for (const response of [sync, await async]) {
+    const { nonce, signature } = JSON.parse(response.toString('utf8'));
+    assert.deepEqual(nonce, challenge.nonce);
+    assert.ok(verify(signer.publicKey, bytes, Buffer.from(signature)));
+  }
+});
+
+test('device signing rejects malformed JSON, incorrect identity and incorrect signing key', async () => {
+  const { signerKeyId } = require('./index.cjs');
+  const signer = Signer.generate();
+  const wire = { ...require('../rust/tests/vectors/device-auth-v1.json').challenge,
+    key_id: [...signerKeyId(signer.publicKey)], account: 'café', audience: 'login.example' };
+  const json = JSON.stringify(wire);
+  const requests = [
+    [json, 'cafe\u0301', wire.audience],
+    [json, wire.account, 'other.example'],
+    [JSON.stringify({ ...wire, account: '\ufffd' }), '\ud800', wire.audience],
+    [JSON.stringify({ ...wire, key_id: Array(32).fill(0) }), wire.account, wire.audience],
+    ...[json.replace('1700000120', '18446744073709551616'), json.replace('1700000000', '-1'),
+      JSON.stringify({ ...wire, version: 2 }), JSON.stringify({ ...wire, extra: true }),
+      JSON.stringify(Object.values(wire)), '{}'
+    ].map(input => [input, wire.account, wire.audience])
+  ];
+  for (const [input, account, audience] of requests) {
+    assert.throws(() => signer.respond(Buffer.from(input), account, audience));
+    await assert.rejects(signer.respondAsync(Buffer.from(input), account, audience));
+  }
+});

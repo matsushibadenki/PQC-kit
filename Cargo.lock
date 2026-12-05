@@ -2647,6 +2647,7 @@ name = "pqc-kit"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "base64 0.23.1",
  "hex",
  "postgres",
  "rusqlite",
@@ -2658,6 +2659,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqc-kit-android"
+version = "0.1.0"
+dependencies = [
+ "cesu8",
+ "jni",
+ "pqc-kit",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "pqc-kit-node"
 version = "0.1.0"
 dependencies = [
@@ -2665,6 +2677,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "pqc-kit",
+ "serde_json",
  "zeroize",
 ]
 

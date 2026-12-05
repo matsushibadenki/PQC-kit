@@ -123,14 +123,19 @@ fn simultaneous_submissions_accept_exactly_one() {
     assert_eq!(verifier.verify(&response), Err(AuthError::Rejected));
 }
 
+#[derive(serde::Deserialize)]
+struct ChallengeVector {
+    challenge: Challenge,
+    signing_bytes_hex: String,
+}
+
+fn frozen_vector() -> ChallengeVector {
+    serde_json::from_str(include_str!("vectors/device-auth-v1.json")).unwrap()
+}
+
 #[test]
 fn frozen_challenge_matches_independent_encoding_and_signature() {
-    #[derive(serde::Deserialize)]
-    struct Vector {
-        challenge: Challenge,
-        signing_bytes_hex: String,
-    }
-    let vector: Vector = serde_json::from_str(include_str!("vectors/device-auth-v1.json")).unwrap();
+    let vector = frozen_vector();
     let bytes = vector.challenge.signing_bytes().unwrap();
     assert_eq!(hex::encode(&bytes), vector.signing_bytes_hex);
     let keys = VerifierKeyring::new([include_bytes!(
@@ -296,7 +301,7 @@ fn ending_login_invalidates_all_its_challenges_and_clones() {
 #[test]
 #[ignore = "runs the Swift package on macOS with CryptoKit PQC support"]
 fn swift_client_exchange() {
-    use std::{fs, path::Path, process::Command};
+    use std::{path::Path, process::Command};
 
     let swift = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swift");
     // Build before issuance so cold build time is outside the live challenge's 120-second window.
@@ -308,14 +313,95 @@ fn swift_client_exchange() {
             .unwrap()
             .success()
     );
+    check_client_exchange(|dir| {
+        assert!(
+            Command::new("swift")
+                .args([
+                    "test",
+                    "--skip-build",
+                    "--filter",
+                    "DeviceAuthTests.testRustExchange"
+                ])
+                .current_dir(swift)
+                .env("PQC_DEVICE_AUTH_EXCHANGE", dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+    });
+}
+
+#[test]
+#[ignore = "build the Node addon before running the cross-language exchange"]
+fn node_client_exchange() {
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/node-device-auth.cjs");
+    check_client_exchange(|dir| {
+        assert!(
+            std::process::Command::new("node")
+                .arg(script)
+                .arg(dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+    });
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with the installed arm64 Java sample"]
+fn android_client_exchange() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::{env, fs, process::Command};
+
+    let serial = env::var("PQC_ANDROID_SERIAL").unwrap();
+    check_client_exchange(|dir| {
+        let mut adb = Command::new("adb");
+        adb.args(["-s", &serial, "shell", "am", "instrument", "-w"]);
+        for name in ["frozen", "live"] {
+            let json = fs::read(dir.join(format!("{name}.challenge"))).unwrap();
+            adb.args(["-e", name, &STANDARD.encode(json)]);
+        }
+        let output = adb
+            .arg("org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report = std::str::from_utf8(&output.stdout).unwrap();
+        assert!(
+            report
+                .lines()
+                .any(|line| line == "INSTRUMENTATION_CODE: -1"),
+            "{report}"
+        );
+        for name in ["frozen", "live"] {
+            let prefix = format!("INSTRUMENTATION_RESULT: {name}=");
+            let encoded = report
+                .lines()
+                .find_map(|line| line.strip_prefix(&prefix))
+                .unwrap();
+            fs::write(
+                dir.join(format!("{name}.response")),
+                STANDARD.decode(encoded).unwrap(),
+            )
+            .unwrap();
+        }
+    });
+}
+
+fn check_client_exchange(run_client: impl FnOnce(&std::path::Path)) {
+    use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let account = "device-鍵";
     let public_key = include_bytes!("../../swift/Tests/PQCKitTests/Profile1/signer.pub");
     let keys = VerifierKeyring::new([public_key]).unwrap();
-    let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("vectors/device-auth-v1.json")).unwrap();
-    let frozen: Challenge = serde_json::from_value(fixture["challenge"].clone()).unwrap();
-    let expected_bytes = hex::decode(fixture["signing_bytes_hex"].as_str().unwrap()).unwrap();
+    let fixture = frozen_vector();
+    let frozen = fixture.challenge;
+    let expected_bytes = hex::decode(fixture.signing_bytes_hex).unwrap();
     let verifier = DeviceVerifier::new(account, FILES, keys).unwrap();
     let login = LoginSession::generate().unwrap();
     let live = verifier
@@ -329,20 +415,7 @@ fn swift_client_exchange() {
         )
         .unwrap();
     }
-    assert!(
-        Command::new("swift")
-            .args([
-                "test",
-                "--skip-build",
-                "--filter",
-                "DeviceAuthTests.testRustExchange"
-            ])
-            .current_dir(swift)
-            .env("PQC_DEVICE_AUTH_EXCHANGE", dir.path())
-            .status()
-            .unwrap()
-            .success()
-    );
+    run_client(dir.path());
     let response = |name: &str| -> Response {
         serde_json::from_slice(&fs::read(dir.path().join(format!("{name}.response"))).unwrap())
             .unwrap()

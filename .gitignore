@@ -12,3 +12,7 @@ xcuserdata/
 /nodejs/dist/
 /tests/tauri-webview/web/guest.js
 /tests/tauri-webview/gen/
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+/android/.idea/

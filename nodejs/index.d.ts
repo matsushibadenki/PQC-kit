@@ -23,6 +23,9 @@ export class Signer {
   exportSeed(): Buffer;
   sign(message: Buffer): Buffer;
   signAsync(message: Buffer): Promise<Buffer>;
+  /** Pass the original UTF-8 JSON bytes and the locally configured identity. */
+  respond(challengeJson: Buffer, expectedAccount: string, expectedAudience: string): Buffer;
+  respondAsync(challengeJson: Buffer, expectedAccount: string, expectedAudience: string): Promise<Buffer>;
 }
 export function seal(publicKey: Buffer, plaintext: Buffer): Buffer;
 export function sealAsync(publicKey: Buffer, plaintext: Buffer): Promise<Buffer>;

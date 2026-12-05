@@ -67,6 +67,36 @@ func deviceResponse(challengeJSON: Data, enrolledSigner: Signer,
 cargo test --locked -p pqc-kit --test device_auth swift_client_exchange -- --ignored --exact
 ```
 
+## Node.js device client · Node.jsデバイスクライアント · Node.js 设备客户端
+
+Pass the original UTF-8 challenge body as a `Buffer`. Rust reads both timestamps as unsigned 64-bit integers. Parsing and re-encoding the challenge with JavaScript `Number` can round those values. Use the enrolled signer and the account and audience from trusted local configuration. Send the returned JSON bytes on the issuing login session.
+
+チャレンジのHTTP本文を元のUTF-8バイト列のまま `Buffer` で渡します。Rust側で2つの時刻を符号なし64ビット整数として読み取ります。JavaScriptの `Number` を経由してJSONを組み直すと、大きな時刻値が丸められます。登録済みの署名鍵と端末設定のアカウント・対象サービスを使い、返されたJSONを発行元のログインセッションで提出してください。
+
+将挑战的原始 UTF-8 响应体作为 `Buffer` 传入。Rust 会把两个时间戳读取为无符号 64 位整数。使用 JavaScript 的 `Number` 解析并重新编码 JSON 可能导致精度损失。使用已登记的签名密钥和本机可信配置的账户与受众，在签发挑战的登录会话中提交返回的 JSON 字节。
+
+```js
+async function deviceResponse(challengeHttpResponse, enrolledSigner, account, audience) {
+  const challenge = Buffer.from(await challengeHttpResponse.arrayBuffer());
+  return enrolledSigner.respondAsync(challenge, account, audience);
+}
+```
+
+The synchronous method is `Signer.respond`. Both methods check the account, audience and full signing key ID before signing. The asynchronous method copies the input bytes at submission.
+
+同期版は `Signer.respond` です。どちらも署名前にアカウント・対象サービス・署名鍵ID全体を照合します。非同期版は呼び出し時の入力バイト列をコピーして使います。
+
+同步方法为 `Signer.respond`。两种方法都在签名前核对账户、受众和完整的签名密钥标识。异步方法在调用时复制输入字节。
+
+```sh
+npm --prefix nodejs run build
+cargo test --locked -p pqc-kit --test device_auth node_client_exchange -- --ignored --exact
+```
+
+## Android Java
+
+[`PqcKit.respond` usage and emulator test · Java APIの使い方とエミュレータでの検証 · Java API 用法及模拟器验证](ANDROID.md#device-login--デバイス認証--设备认证)
+
 ## Ending a login · ログインの終了 · 结束登录
 
 **English** — When the host cancels or expires a login, call `login.end()` before discarding its session state. This ends every clone in the process. New challenges are rejected, and an in-flight response is rejected if the login ends before the verifier’s final session check. An acceptance that already passed this check still requires the host’s usual session check before granting access. The verifier reclaims outstanding slots for ended logins before checking capacity for the next eligible issuance request. Start a new login with `LoginSession::generate()`.
