@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from install_splits import install_splits, split_identity
+from install_splits import install_splits, split_identity, verify_same_split_payloads
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("serial", help="adb emulator serial, e.g. emulator-5554")
@@ -15,11 +15,29 @@ variant.add_argument("--minified", action="store_true", help="run the R8 consume
 variant.add_argument("--splits", type=Path, help="install and test device-specific R8 APKs on 16 KiB pages")
 parser.add_argument("--require-16k", action="store_true",
                     help="require a runtime page size of 16384 bytes before installing either APK")
-parser.add_argument("--upgrade-to", type=Path, metavar="SPLITS",
+update = parser.add_mutually_exclusive_group()
+update.add_argument("--upgrade-to", type=Path, metavar="SPLITS",
                     help="update --splits in place and authenticate with its original enrollment")
+update.add_argument("--reject-upgrade-to", type=Path, metavar="SPLITS",
+                    help="attempt a differently signed update and authenticate with the original app")
+update.add_argument("--rotate-upgrade-to", type=Path, metavar="SPLITS",
+                    help="update with proof of signing-key rotation and authenticate with the original enrollment")
+parser.add_argument("--reject-retired-signer", type=Path, metavar="SPLITS",
+                    help="after --rotate-upgrade-to, attempt a higher version signed by the retired key alone")
+parser.add_argument("--retry-current-signer", type=Path, metavar="SPLITS",
+                    help="after --reject-retired-signer, install the same release signed by the current key")
+parser.add_argument("--reject-after-retry", type=Path, metavar="SPLITS",
+                    help="after --retry-current-signer, reject a newer release signed by the retired key")
 args = parser.parse_args()
-if args.upgrade_to and not args.splits:
-    parser.error("--upgrade-to requires --splits")
+if args.reject_after_retry and not args.retry_current_signer:
+    parser.error("--reject-after-retry requires --retry-current-signer")
+if args.retry_current_signer and not args.reject_retired_signer:
+    parser.error("--retry-current-signer requires --reject-retired-signer")
+if args.reject_retired_signer and not args.rotate_upgrade_to:
+    parser.error("--reject-retired-signer requires --rotate-upgrade-to")
+candidate = args.upgrade_to or args.reject_upgrade_to or args.rotate_upgrade_to
+if candidate and not args.splits:
+    parser.error("upgrade checks require --splits")
 sdk = os.environ.get("ANDROID_HOME")
 adb = [str(Path(sdk) / "platform-tools/adb") if sdk else "adb", "-s", args.serial]
 
@@ -33,7 +51,8 @@ if "arm64-v8a" not in abis.split(","):
     raise SystemExit("This AAR requires arm64-v8a")
 if device("shell", "getprop", "sys.boot_completed") != "1":
     raise SystemExit("Wait for the emulator to finish booting")
-print("Android API", device("shell", "getprop", "ro.build.version.sdk"), abis, flush=True)
+device_api = device("shell", "getprop", "ro.build.version.sdk")
+print("Android API", device_api, abis, flush=True)
 if args.require_16k or args.splits:
     page_size = device("shell", "getconf", "PAGE_SIZE")
     if page_size != "16384":
@@ -57,17 +76,57 @@ def run_rust_test(suite, test, **settings):
         raise SystemExit(f"The Rust integration test did not run: {test}")
 
 
+def retired_update_version(directory, installed_version, original_cert):
+    version, cert = split_identity(directory, device_api)
+    if version <= installed_version or cert != original_cert:
+        raise SystemExit("Expected a higher versionCode signed solely by the original app signer")
+    print(f"Verified retired signer {cert} for versionCode {version} targeting installed version {installed_version}",
+          flush=True)
+    return version
+
+
 if args.splits:
-    if args.upgrade_to:
-        before, original_cert = split_identity(args.splits)
-        after, update_cert = split_identity(args.upgrade_to)
-        if after <= before or original_cert != update_cert:
-            raise SystemExit("Upgrade requires a higher versionCode and the same app signing certificate")
-        print(f"Testing versionCode {before} -> {after}, app signer SHA-256 {original_cert}", flush=True)
+    if candidate:
+        before, original_cert = split_identity(args.splits, device_api)
+        after, update_cert = split_identity(candidate, device_api, original_cert if args.rotate_upgrade_to else None,
+                                            require_no_rollback=bool(args.reject_retired_signer))
+        if after <= before:
+            raise SystemExit("Upgrade requires a higher versionCode")
+        settings = {}
+        if args.rotate_upgrade_to:
+            test = "android_rotated_split_upgrade_keeps_signer"
+            settings.update(PQC_ANDROID_OLD_CERT=original_cert, PQC_ANDROID_NEW_CERT=update_cert)
+        elif args.reject_upgrade_to:
+            if original_cert == update_cert:
+                raise SystemExit("Rejection test requires a different app signing certificate")
+            test = "android_rejected_split_upgrade_keeps_signer"
+            settings["PQC_ANDROID_ORIGINAL_SPLITS"] = str(args.splits.resolve())
+        else:
+            if original_cert != update_cert:
+                raise SystemExit("Upgrade requires the same app signing certificate")
+            test = "android_split_upgrade_keeps_signer"
+        if args.reject_retired_signer:
+            third = retired_update_version(args.reject_retired_signer, after, original_cert)
+            test = "android_retired_signer_update_rejected_after_rotation"
+            settings.update(PQC_ANDROID_RETIRED_SPLITS=str(args.reject_retired_signer.resolve()),
+                            PQC_ANDROID_RETIRED_VERSION=str(third))
+        if args.retry_current_signer:
+            retry_version, cert = split_identity(args.retry_current_signer, device_api)
+            if retry_version != third or cert != update_cert:
+                raise SystemExit("Retry requires the rejected versionCode and the rotated app signer")
+            verify_same_split_payloads(args.reject_retired_signer, args.retry_current_signer)
+            test = "android_current_signer_retries_rejected_version"
+            settings["PQC_ANDROID_RETRY_SPLITS"] = str(args.retry_current_signer.resolve())
+        if args.reject_after_retry:
+            fourth = retired_update_version(args.reject_after_retry, retry_version, original_cert)
+            test = "android_retired_signer_rejected_after_current_signer_retry"
+            settings.update(PQC_ANDROID_AFTER_RETRY_SPLITS=str(args.reject_after_retry.resolve()),
+                            PQC_ANDROID_AFTER_RETRY_VERSION=str(fourth))
+        print(f"Testing versionCode {before} -> {after}, app signer SHA-256 "
+              f"{original_cert} -> {update_cert}", flush=True)
         install_splits(args.splits, adb, before)
-        run_rust_test("device_auth", "android_split_upgrade_keeps_signer",
-                      PQC_ANDROID_UPDATE_SPLITS=str(args.upgrade_to.resolve()),
-                      PQC_ANDROID_UPDATE_VERSION=str(after), PQC_ANDROID_PYTHON=sys.executable)
+        run_rust_test("device_auth", test, PQC_ANDROID_UPDATE_SPLITS=str(candidate.resolve()),
+                      PQC_ANDROID_UPDATE_VERSION=str(after), PQC_ANDROID_PYTHON=sys.executable, **settings)
     else:
         install_splits(args.splits, adb)
         run_rust_test("device_auth", "android_minified_client_exchange")

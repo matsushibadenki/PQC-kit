@@ -428,11 +428,125 @@ fn check_android_exchange(component: &str) {
     });
 }
 
+enum SplitUpdate {
+    SameKey,
+    UnrelatedKey,
+    Rotate,
+    RetiredKey,
+    RetryCurrentKey,
+    RetiredKeyAfterRetry,
+}
+
 #[test]
 #[ignore = "run android/test-emulator.py --splits OLD --upgrade-to NEW on a 16 KiB emulator"]
 fn android_split_upgrade_keeps_signer() {
+    check_android_split_updates(&[SplitUpdate::SameKey]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py --splits OLD --rotate-upgrade-to NEW on a 16 KiB emulator"]
+fn android_rotated_split_upgrade_keeps_signer() {
+    check_android_split_updates(&[SplitUpdate::Rotate]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with --rotate-upgrade-to and --reject-retired-signer"]
+fn android_retired_signer_update_rejected_after_rotation() {
+    check_android_split_updates(&[SplitUpdate::Rotate, SplitUpdate::RetiredKey]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with --reject-retired-signer and --retry-current-signer"]
+fn android_current_signer_retries_rejected_version() {
+    check_android_split_updates(&[
+        SplitUpdate::Rotate,
+        SplitUpdate::RetiredKey,
+        SplitUpdate::RetryCurrentKey,
+    ]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with --reject-after-retry on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_current_signer_retry() {
+    check_android_split_updates(&[
+        SplitUpdate::Rotate,
+        SplitUpdate::RetiredKey,
+        SplitUpdate::RetryCurrentKey,
+        SplitUpdate::RetiredKeyAfterRetry,
+    ]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py --splits OLD --reject-upgrade-to NEW on a 16 KiB emulator"]
+fn android_rejected_split_upgrade_keeps_signer() {
+    check_android_split_updates(&[SplitUpdate::UnrelatedKey]);
+}
+
+fn check_android_rotation() {
+    let cert = |name| STANDARD.encode(hex::decode(std::env::var(name).unwrap()).unwrap());
+    let old = cert("PQC_ANDROID_OLD_CERT");
+    let new = cert("PQC_ANDROID_NEW_CERT");
+    assert_ne!(old, new);
+    android_instrument(
+        MINIFIED_COMPONENT,
+        &[
+            ("action", "checkRotation"),
+            ("oldCert", &old),
+            ("newCert", &new),
+        ],
+    );
+}
+
+fn apply_android_update(update: &SplitUpdate) {
     use std::{env, path::Path, process::Command};
 
+    let (splits, version, retained) = match update {
+        SplitUpdate::SameKey | SplitUpdate::Rotate => (
+            "PQC_ANDROID_UPDATE_SPLITS",
+            "PQC_ANDROID_UPDATE_VERSION",
+            None,
+        ),
+        SplitUpdate::UnrelatedKey => (
+            "PQC_ANDROID_UPDATE_SPLITS",
+            "PQC_ANDROID_UPDATE_VERSION",
+            Some("PQC_ANDROID_ORIGINAL_SPLITS"),
+        ),
+        SplitUpdate::RetiredKey => (
+            "PQC_ANDROID_RETIRED_SPLITS",
+            "PQC_ANDROID_RETIRED_VERSION",
+            Some("PQC_ANDROID_UPDATE_SPLITS"),
+        ),
+        SplitUpdate::RetryCurrentKey => (
+            "PQC_ANDROID_RETRY_SPLITS",
+            "PQC_ANDROID_RETIRED_VERSION",
+            None,
+        ),
+        SplitUpdate::RetiredKeyAfterRetry => (
+            "PQC_ANDROID_AFTER_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_RETRY_VERSION",
+            Some("PQC_ANDROID_RETRY_SPLITS"),
+        ),
+    };
+    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/install_splits.py");
+    let mut install = Command::new(env::var_os("PQC_ANDROID_PYTHON").unwrap());
+    install
+        .arg(installer)
+        .arg(env::var_os("PQC_ANDROID_SERIAL").unwrap())
+        .arg(env::var_os(splits).unwrap())
+        .arg(env::var_os(version).unwrap());
+    if let Some(retained) = retained {
+        install
+            .arg("--rejected-against")
+            .arg(env::var_os(retained).unwrap());
+    }
+    let status = install.status().unwrap();
+    assert!(status.success(), "split update check failed: {status}");
+    if matches!(update, SplitUpdate::Rotate | SplitUpdate::RetiredKey) {
+        check_android_rotation();
+    }
+}
+
+fn check_android_split_updates(updates: &[SplitUpdate]) {
     let report = android_instrument(MINIFIED_COMPONENT, &[("action", "enroll")]);
     let public_key = android_result(&report, "publicKey");
     let key_id = signer_key_id(&public_key).unwrap();
@@ -463,18 +577,15 @@ fn android_split_upgrade_keeps_signer() {
         challenge.nonce
     };
 
-    let original_nonce = authenticate();
-    // Keep this verifier and its single enrollment alive across the actual package replacement.
-    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/install_splits.py");
-    let status = Command::new(env::var_os("PQC_ANDROID_PYTHON").unwrap())
-        .arg(installer)
-        .arg(env::var_os("PQC_ANDROID_SERIAL").unwrap())
-        .arg(env::var_os("PQC_ANDROID_UPDATE_SPLITS").unwrap())
-        .arg(env::var_os("PQC_ANDROID_UPDATE_VERSION").unwrap())
-        .status()
-        .unwrap();
-    assert!(status.success(), "split update failed: {status}");
-    assert_ne!(original_nonce, authenticate());
+    // One enrollment and verifier cover all installed versions and rejected updates.
+    let mut nonces = std::collections::HashSet::from([authenticate()]);
+    for update in updates {
+        apply_android_update(update);
+        assert!(
+            nonces.insert(authenticate()),
+            "login challenge nonce was reused"
+        );
+    }
     android_instrument(
         MINIFIED_COMPONENT,
         &[("action", "remove"), ("publicKey", &encoded_key)],

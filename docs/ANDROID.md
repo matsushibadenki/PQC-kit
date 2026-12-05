@@ -122,6 +122,138 @@ The runner checks the app signing certificate, both installed version codes and 
 
 测试程序核对应用签名证书、设备上安装的两个版本号以及每个拆分 APK 的 SHA-256。版本 1 在设备上随机生成签名密钥，并用 Android Keystore 保护种子。Rust 仅登记一次公钥。原地升级后，版本 2 仅收到原公钥和新的挑战。在 16 KiB 模拟器上，同一个 Rust 验证器对升级前后的应答各接受一次，随后均拒绝重放。
 
+### Update signed by an unrelated key · 別の署名鍵による更新 · 使用另一把密钥更新
+
+Use the version 1 splits and device specification from the split-install example. Run this check before the successful version 2 upgrade, or use a fresh equivalent emulator. Build version 2 and sign its entire split set with a temporary, unrelated app key.
+
+分割インストールの例で作成したバージョン1のAPKと端末構成を使います。この検証はバージョン2への正常更新より先に実行するか、同じ構成の新しいエミュレータを使用してください。バージョン2をビルドし、一時的に作成した別のアプリ署名鍵で分割APK一式に署名します。
+
+使用分包安装示例中的版本 1 拆分包和设备配置。在成功升级到版本 2 之前运行此检查，或使用配置相同的新模拟器。构建版本 2，并用一把独立的临时应用签名密钥为整套拆分 APK 签名。
+
+```sh
+./android/gradlew -p android -PpqcSampleVersionCode=2 :sample:bundleMinified
+keytool -genkeypair -storetype PKCS12 -keystore "$split_dir/unrelated.p12" \
+  -storepass android -keypass android -alias unrelated -keyalg RSA -keysize 2048 \
+  -validity 7 -dname CN=PQC-Upgrade-Test
+java -jar "$BUNDLETOOL_JAR" build-apks --bundle=android/sample/build/outputs/bundle/minified/sample-minified.aab \
+  --device-spec="$split_dir/device.json" --output="$split_dir/unrelated.apks" \
+  --ks="$split_dir/unrelated.p12" --ks-key-alias=unrelated --ks-pass=pass:android --key-pass=pass:android
+java -jar "$BUNDLETOOL_JAR" extract-apks --apks="$split_dir/unrelated.apks" \
+  --device-spec="$split_dir/device.json" --output-dir="$split_dir/unrelated"
+python3 android/test-emulator.py --splits "$split_dir/apks" --reject-upgrade-to "$split_dir/unrelated" "$serial"
+```
+
+On the 16 KiB emulator, Package Manager returned `INSTALL_FAILED_UPDATE_INCOMPATIBLE` for the signing mismatch. The installed versionCode remained 1 and both installed APK hashes matched the originals. After a force-stop, the original app answered a fresh challenge using its Keystore-protected seed. Rust verified it against the public key enrolled before the attempt and rejected a replay.
+
+16 KiBエミュレータではPackage Managerが署名不一致で `INSTALL_FAILED_UPDATE_INCOMPATIBLE` を返しました。端末上のversionCodeは1のままで、両APKのハッシュも元の版と一致しました。強制停止後、元のアプリはKeystoreで保護したシードを復元し、新しいチャレンジに応答しました。Rustは更新前に登録した公開鍵で応答を検証し、再送を拒否しました。
+
+在 16 KiB 模拟器上，包管理器因签名不匹配返回 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。已安装的 versionCode 仍为 1，两个 APK 的哈希均与原版一致。强制停止后，原应用使用受 Keystore 保护的种子回答了新的挑战。Rust 用更新前登记的公钥验证应答，并拒绝重放。
+
+### Update with proof of signing-key rotation · 署名鍵のローテーション証明付き更新 · 附带签名密钥轮换证明的更新
+
+Use a fresh 16 KiB arm64 emulator. Set `serial` to its adb serial and `BUNDLETOOL_JAR` as above. The following commands use two disposable app signing keys. Version 1 uses the old key. Each version 2 split includes the old key’s authorization for the new key.
+
+新しい16 KiB arm64エミュレータを使い、`serial` にその端末のシリアル、`BUNDLETOOL_JAR` に前述のJARを指定します。以下では検証専用のアプリ署名鍵を2本作成します。バージョン1は旧鍵で署名し、バージョン2の各分割APKには旧鍵が新鍵への移行を承認した証明を含めます。
+
+使用新的 16 KiB arm64 模拟器，将 `serial` 设为其 adb 序列号，并按上文设置 `BUNDLETOOL_JAR`。以下命令创建两把临时应用签名密钥。版本 1 使用旧密钥签名，版本 2 的每个拆分 APK 都包含旧密钥授权轮换至新密钥的证明。
+
+```sh
+work=$(mktemp -d)
+bundletool() { java -jar "$BUNDLETOOL_JAR" "$@"; }
+bundletool get-device-spec --adb="$ANDROID_HOME/platform-tools/adb" --device-id="$serial" --output="$work/device.json"
+for key in old new; do
+  keytool -genkeypair -storetype PKCS12 -keystore "$work/$key.p12" -storepass android \
+    -alias "$key" -keyalg RSA -keysize 2048 -validity 30 -dname "CN=PQC-rotation-$key"
+done
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" rotate --out "$work/lineage" \
+  --old-signer --ks "$work/old.p12" --ks-pass pass:android --set-installed-data true --set-rollback false \
+  --new-signer --ks "$work/new.p12" --ks-pass pass:android
+printf 'ks=%s\nks-key-alias=old\nks-pass=pass:android\n' "$work/old.p12" > "$work/old.properties"
+
+make_splits() {
+  version=$1
+  key=$2
+  shift 2
+  ./android/gradlew -p android "-PpqcSampleVersionCode=$version" :sample:bundleMinified &&
+    bundletool build-apks --bundle=android/sample/build/outputs/bundle/minified/sample-minified.aab \
+      --device-spec="$work/device.json" --output="$work/v$version.apks" \
+      --ks="$work/$key.p12" --ks-key-alias="$key" --ks-pass=pass:android "$@" &&
+    bundletool extract-apks --apks="$work/v$version.apks" --device-spec="$work/device.json" --output-dir="$work/v$version"
+}
+make_splits 1 old
+make_splits 2 new --oldest-signer="$work/old.properties" --lineage="$work/lineage"
+python3 android/test-emulator.py --splits "$work/v1" --rotate-upgrade-to "$work/v2" "$serial"
+```
+
+On the API 36.1 emulator, the update succeeded. Both installed APK hashes matched version 2. Android reported the new certificate as current and the old certificate as its immediate predecessor. A single Rust enrollment verified fresh responses before and after rotation and rejected each replay. The same version 2 bundle signed by the same new key without the proof was rejected.
+
+API 36.1エミュレータで更新に成功し、端末上の両APKのハッシュがバージョン2と一致しました。Androidの署名履歴でも現在の証明書が新鍵、その直前が旧鍵でした。Rustは初回登録した端末公開鍵で更新前後の異なる応答を検証し、各応答の再送を拒否しました。同じバージョン2を同じ新鍵で署名し、証明を含めなかった場合は更新が拒否されました。
+
+在 API 36.1 模拟器上更新成功，设备上的两个 APK 哈希均与版本 2 一致。Android 报告新证书为当前签名证书，旧证书为其直接前任。Rust 使用初次登记的设备公钥验证了轮换前后两个不同挑战的应答，并拒绝了各自的重放。同一版本 2 使用同一把新密钥签名但不附带证明时，更新被拒绝。
+
+### Update signed by the retired key · ローテーション後の旧鍵による更新 · 轮换后使用旧密钥更新
+
+Use the keys, split sets and `make_splits` function from the rotation example. On a fresh emulator, replace its final test command with these two commands. Version 3 uses the original app key alone. The version 2 lineage grants the old signer no rollback capability.
+
+上の手順で作成した鍵、分割APK、`make_splits` 関数を使います。新しいエミュレータで、上の手順の最後のテストコマンドを次の2行に置き換えてください。バージョン3は初版と同じ旧鍵だけで署名し、バージョン2のローテーション証明では旧鍵のロールバック権限を無効にします。
+
+使用上例的密钥、拆分 APK 和 `make_splits` 函数。在新的模拟器上，用以下两条命令替换上例最后的测试命令。版本 3 仅用初版的旧密钥签名，版本 2 的轮换证明未授予旧签名者回滚权限。
+
+```sh
+make_splits 3 old
+python3 android/test-emulator.py --splits "$work/v1" --rotate-upgrade-to "$work/v2" \
+  --reject-retired-signer "$work/v3" "$serial"
+```
+
+On the API 36.1 emulator with 16384-byte pages, the update from version 1 to 2 succeeded. Package Manager rejected version 3 with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` for a signature mismatch. Both installed split hashes still matched version 2, and the new certificate remained current. After a force-stop, the app answered a third fresh challenge. Rust verified all three responses against the single version 1 enrollment and rejected each replay.
+
+ページサイズが16384バイトのAPI 36.1エミュレータで、バージョン1から2への更新は成功し、バージョン3への更新は署名不一致（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）で拒否されました。端末上の両APKのハッシュはバージョン2と一致し、現在の署名者も新鍵のままでした。強制停止後の3回目の認証を含め、Rustは初版で登録した1本の端末公開鍵で異なる3件の応答を検証し、それぞれの再送を拒否しました。
+
+在页大小为 16384 字节的 API 36.1 模拟器上，版本 1 成功升级到版本 2。包管理器因签名不匹配（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）拒绝了版本 3。设备上的两个 APK 哈希仍与版本 2 一致，当前签名者仍是新证书。强制停止后，应用成功应答第三个新挑战。Rust 仅用版本 1 登记的设备公钥验证了三次应答，并拒绝了各自的重放。
+
+### Retry version 3 with the current signer · 新鍵で第3版の更新を再試行 · 使用当前密钥重试版本 3
+
+On a fresh emulator, follow the preceding example through `make_splits 3 old`. Before running its test command or rebuilding the app, use the following commands to sign the same version 3 App Bundle with the new key and run all four authentication checks against the original enrollment.
+
+新しいエミュレータで、前の例の `make_splits 3 old` までを実行します。その直後に、同じ第3版のApp Bundleを新鍵で署名します。前の例のテストコマンドを以下に置き換えると、初版で登録した端末鍵を使い、一連の更新を通じて4回の認証を検証できます。
+
+在新的模拟器上，执行上例直到 `make_splits 3 old`。在重新构建应用或运行上例的测试命令之前，执行以下命令，用新密钥为同一个版本 3 App Bundle 签名，并凭初版登记的设备密钥连续验证四次认证。
+
+```sh
+bundletool build-apks --bundle=android/sample/build/outputs/bundle/minified/sample-minified.aab \
+  --device-spec="$work/device.json" --output="$work/v3-new.apks" \
+  --ks="$work/new.p12" --ks-key-alias=new --ks-pass=pass:android
+bundletool extract-apks --apks="$work/v3-new.apks" --device-spec="$work/device.json" --output-dir="$work/v3-new"
+python3 android/test-emulator.py --splits "$work/v1" --rotate-upgrade-to "$work/v2" \
+  --reject-retired-signer "$work/v3" --retry-current-signer "$work/v3-new" "$serial"
+```
+
+On the API 36.1 arm64 emulator with 16384-byte pages, both version 3 split sets had identical application contents. Android rejected the old signature with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` and kept version 2. It then accepted version 3 signed with the new key alone. Both installed APK hashes matched the retry. One Rust enrollment verified four distinct challenges, including the final version 3 login, and rejected every replay.
+
+ページサイズが16384バイトのAPI 36.1 arm64エミュレータで、署名違いの第3版の両分割APKに同じアプリ内容が入っていることを確認しました。Androidは旧鍵署名版を `INSTALL_FAILED_UPDATE_INCOMPATIBLE` で拒否して第2版を維持し、続いて新鍵だけで署名した第3版への更新を受理しました。端末上の両APKのハッシュは新鍵署名版と一致しました。Rustは初版で登録した端末公開鍵で第3版までの異なる4件のチャレンジ応答を検証し、各応答の再送を拒否しました。
+
+在页大小为 16384 字节的 API 36.1 arm64 模拟器上，两套版本 3 拆分包的应用内容一致。Android 以 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 拒绝旧密钥签名的包并保留版本 2，随后成功安装仅由新密钥签名的版本 3。已安装的两个 APK 哈希均与重试包一致。Rust 仅用初版登记的设备公钥验证了四个不同挑战的应答，包括版本 3 的最终登录，并拒绝了每次重放。
+
+### Retired-key version 4 · 旧鍵署名の第4版 · 旧密钥签名的版本 4
+
+On a fresh emulator, prepare both version 3 split sets as above. Replace the previous test command with the two commands below. The runner checks that both version 4 splits have a higher versionCode and the original app signing certificate before attempting installation.
+
+新しいエミュレータで、上の手順に従って署名違いの第3版を2組用意し、最後のテストコマンドを以下の2行に置き換えます。ランナーは第4版の両分割APKで、versionCodeが第3版より大きく、署名証明書が初版のものと一致することを確認してから更新を試みます。
+
+在新的模拟器上按上例准备两套版本 3 拆分包，并用以下两条命令替换最后的测试命令。运行程序在安装前检查版本 4 的两个 APK，确认版本号高于版本 3，且签名证书与初版一致。
+
+```sh
+make_splits 4 old
+python3 android/test-emulator.py --splits "$work/v1" --rotate-upgrade-to "$work/v2" \
+  --reject-retired-signer "$work/v3" --retry-current-signer "$work/v3-new" --reject-after-retry "$work/v4" "$serial"
+```
+
+On the API 36.1 arm64 emulator with 16384-byte pages and rollback disabled for the old signer, Android rejected version 4 with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. The installed versionCode and both APK hashes still matched version 3 signed by the new key alone. After a force-stop, Rust accepted a fifth fresh challenge response against the version 1 enrollment and rejected its replay.
+
+旧署名鍵のロールバック権限を無効にしたAPI 36.1の16 KiB arm64エミュレータで、Androidは署名不一致（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）で第4版を拒否しました。端末上のversionCodeと両APKのハッシュは新鍵だけで署名した第3版と一致しました。強制停止後も、Rustは初版で登録した公開鍵で5回目の新しいチャレンジ応答を検証し、その再送を拒否しました。
+
+在页大小为 16384 字节的 API 36.1 arm64 模拟器上，旧签名密钥未获回滚权限。Android 因签名不匹配（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）拒绝了版本 4。设备上的版本号和两个 APK 的哈希仍与仅由新密钥签名的版本 3 一致。强制停止后，Rust 使用初版登记的公钥验证了第五个新挑战的应答，并拒绝其重放。
+
 ## Java API
 
 ```java

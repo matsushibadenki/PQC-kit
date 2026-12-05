@@ -2,9 +2,14 @@ package org.pqckit.sample;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.Log;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import org.pqckit.DeviceSignerStore;
 import org.pqckit.PqcKit;
@@ -24,6 +29,9 @@ public final class MinifiedInstrumentation extends Instrumentation {
         try {
             DeviceSignerStore store = new DeviceSignerStore(getTargetContext());
             switch (arguments.getString("action", "fixtures")) {
+                case "checkRotation":
+                    checkRotation();
+                    break;
                 case "enroll":
                     byte[] seed = PqcKit.newSignerSeed();
                     try {
@@ -53,6 +61,21 @@ public final class MinifiedInstrumentation extends Instrumentation {
 
     private byte[] decode(String name) {
         return Base64.decode(arguments.getString(name), Base64.DEFAULT);
+    }
+
+    private void checkRotation() throws Exception {
+        if (Build.VERSION.SDK_INT < 28) throw new AssertionError("Signing history requires API 28");
+        SigningInfo signing = getTargetContext().getPackageManager().getPackageInfo(
+                getTargetContext().getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES).signingInfo;
+        Signature[] current = signing.getApkContentsSigners();
+        Signature[] history = signing.getSigningCertificateHistory();
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        if (current.length != 1 || history == null || history.length < 2
+                || !current[0].equals(history[history.length - 1])
+                || !Arrays.equals(digest.digest(current[0].toByteArray()), decode("newCert"))
+                || !Arrays.equals(digest.digest(history[history.length - 2].toByteArray()), decode("oldCert"))) {
+            throw new AssertionError("Installed signing history does not match the expected rotation");
+        }
     }
 
     private void respond(DeviceSignerStore store, byte[] publicKey, String name, Bundle result)
