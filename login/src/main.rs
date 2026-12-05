@@ -260,7 +260,7 @@ impl Enrollment {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
-    if let Some("enroll" | "revoke") = args.first().and_then(|v| v.to_str()) {
+    if let Some("enroll" | "revoke" | "rotate") = args.first().and_then(|v| v.to_str()) {
         return enrollment::manage(&args).await;
     }
     let port: u16 = env::var("PQC_LOGIN_PORT")

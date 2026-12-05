@@ -100,6 +100,25 @@ cargo run --locked -p pqc-login
 PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login -- revoke alice "$KEY_ID_HEX"
 ```
 
+**Rotate a device key · 端末鍵の切り替え · 轮换设备密钥**
+
+- On the device, generate a fresh key for the same account in a new directory. Give the operator its public `enrollment.json` through the trusted enrollment channel. On one host, run `rotate` with the old key ID and the new record. It prints the new key ID after commit. All hosts can then authenticate the new key. Outstanding challenges and sessions for the old key expire immediately. If the replacement key is already registered to this account and audience, the whole operation rolls back.
+- 端末で同じアカウント用の鍵を新しいディレクトリに生成し、公開情報の `enrollment.json` を信頼済みの経路で管理者に渡します。管理者は1台のホストで、旧鍵IDと新しい登録ファイルを指定して `rotate` を実行します。成功すると新鍵IDが表示され、全ホストで新鍵によるログインが可能になります。旧鍵の未使用チャレンジと既存セッションは同時に失効します。切り替え先の鍵が同じアカウント・サービスに登録済みの場合は、操作全体が取り消されます。
+- 在设备的新目录中为同一账户生成新密钥，通过可信登记渠道将公开的 `enrollment.json` 交给管理员。在一台主机上使用旧密钥 ID 和新登记文件执行 `rotate`。提交后命令输出新密钥 ID，所有主机都能使用新密钥登录。旧密钥的待验证挑战和已有会话同时失效。如果新密钥已登记到同一账户和受众，整个操作会回滚。
+
+```sh
+node login/device.mjs init .pqc-login/device-next alice "$PQC_LOGIN_AUDIENCE"
+```
+
+```sh
+PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login -- \
+  rotate alice "$OLD_KEY_ID_HEX" /path/to/verified/enrollment.json
+```
+
+```sh
+node login/device.mjs login .pqc-login/device-next
+```
+
 - Any host can issue or verify a 120-second challenge, including after the issuer restarts. Send the original attempt ticket and signed response together. Verification consumes the attempt and creates the session in one transaction. Concurrent submissions yield one grant. Any host serves `/me` or `/logout`. PostgreSQL stores a SHA-256 token digest, audience, account, signing key ID and fixed deadline. Reads never extend the 15-minute lifetime. A successful logout deletes the row. A database failure returns 503. Existing in-memory tokens require a new login when switching storage.
 - 120秒間のチャレンジは、発行元の再起動後も別のホストで検証できます。発行時の試行トークンと署名応答を一緒に送ってください。試行の消費とセッション発行は同じトランザクションで行い、同時に同じ応答が届いても発行は1件です。セッション発行後の `/me` と `/logout` は全ホストで利用できます。DBにはトークンのSHA-256、対象サービス、アカウント、署名鍵ID、固定の失効時刻を保存します。照会や再起動で15分の期限は延長されません。ログアウト成功時は行を削除し、DB障害時は503を返します。メモリ構成からの切り替え時は再ログインが必要です。
 - 120 秒内，任一主机都可验证挑战，即使签发主机已经重启。一起提交原始尝试令牌和签名应答。消耗尝试和创建会话在同一事务中完成，并发提交同一应答只签发一个会话。登录成功后，任意主机均可处理 `/me` 和 `/logout`。数据库保存令牌的 SHA-256 摘要、受众、账户、签名密钥 ID 和固定到期时间。查询或重启均不会延长 15 分钟的有效期。注销成功即删除会话记录，数据库故障返回 503。从内存模式切换后需要重新登录。

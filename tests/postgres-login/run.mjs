@@ -140,35 +140,40 @@ function operator(host, args, service = audience) {
   return compose(operatorArgs(host, args, service));
 }
 
-async function revokeDuringVerification(pending) {
-  let revocation;
+async function changeDuringVerification(pending, commandArgs) {
+  let change;
   let proofs;
   await withGrantGate(async () => {
-    const args = operatorArgs(a, ['revoke', account, pqc.signerKeyId(signer.publicKey).toString('hex')], audience);
+    const args = operatorArgs(a, commandArgs, audience);
     const command = spawn('docker', [...composeArgs, ...args], { env, stdio: ['ignore', 'ignore', 'inherit'] });
-    revocation = once(command, 'exit');
-    // Queue revoke first. Both hosts can still read the challenge and verify its signature.
+    change = once(command, 'exit');
+    // Queue the registry change first. Both hosts can still read the challenge and verify its signature.
     await waitForSql("SELECT count(*) FROM pg_stat_activity WHERE usename='login_operator' AND wait_event='advisory'", '1');
     proofs = Promise.allSettled([submit(a, pending), submit(b, pending)]);
     await waitForSql("SELECT count(DISTINCT client_addr) FROM pg_stat_activity WHERE usename='login_host' AND wait_event='advisory'", '2');
   });
-  assert.equal((await revocation)[0], 0);
+  assert.equal((await change)[0], 0);
   for (const result of await proofs) {
     if (result.status === 'rejected') throw result.reason;
     assert.equal(result.value.status, 401);
   }
 }
 
+async function copyRecord(host, name, device) {
+  const local = join(directory, name);
+  const remote = '/tmp/' + name;
+  await writeFile(local, JSON.stringify({ account, public_key: device.publicKey.toString('hex') }));
+  compose(['cp', local, host + ':' + remote]);
+  return remote;
+}
+
 async function checkRevocation() {
   const other = pqc.Signer.generate();
-  const otherFile = join(directory, 'other.json');
-  await writeFile(otherFile, JSON.stringify({ account, public_key: other.publicKey.toString('hex') }));
-  compose(['cp', otherFile, b + ':/tmp/other.json']);
-  operator(b, ['enroll', '/tmp/other.json']);
+  operator(b, ['enroll', await copyRecord(b, 'other.json', other)]);
   const retained = await issue(a, b, other);
   const active = await Promise.all([issue(a, b), issue(b, a)]);
   const pending = await Promise.all([signedAttempt(a), signedAttempt(b)]);
-  await revokeDuringVerification(pending[0]);
+  await changeDuringVerification(pending[0], ['revoke', account, pqc.signerKeyId(signer.publicKey).toString('hex')]);
   const deviceScope = " WHERE audience='" + audience + "' AND account='alice' AND key_id=decode('" +
     pqc.signerKeyId(signer.publicKey).toString('hex') + "','hex')";
   for (const table of ['enrollments', 'attempts', 'sessions']) {
@@ -187,6 +192,38 @@ async function checkRevocation() {
   for (const token of active) await checkBoth(token, 401);
   for (const attempt of pending) assert.equal((await submit(b, attempt)).status, 401);
   console.log('Another key on the same account stayed active. Re-enrollment did not revive old proofs or tokens.');
+}
+
+async function checkRotation() {
+  const oldId = pqc.signerKeyId(signer.publicKey).toString('hex');
+  const replacement = pqc.Signer.generate();
+  const newRecord = await copyRecord(a, 'replacement.json', replacement);
+  const rotate = ['rotate', account, oldId, newRecord];
+  const sibling = pqc.Signer.generate();
+  const siblingFile = await copyRecord(a, 'sibling.json', sibling);
+  operator(a, ['enroll', siblingFile]);
+  const siblingSession = await issue(b, a, sibling);
+  const oldSessions = await Promise.all([issue(a, b), issue(b, a)]);
+  const pending = await Promise.all([signedAttempt(a), signedAttempt(b)]);
+  for (const host of [a, b]) assert.equal((await challengeFor(host, replacement)).status, 401);
+
+  // Force a replacement conflict after the old row's cascading delete. The whole change must roll back.
+  assert.throws(() => operator(a, ['rotate', account, oldId, siblingFile]), /replacement key already exists/);
+  for (const token of oldSessions) await checkBoth(token, 200);
+  assert.equal((await submit(b, pending[0])).status, 200);
+  const saved = await signedAttempt(a);
+
+  await changeDuringVerification(pending[1], rotate);
+  for (const host of [a, b]) {
+    assert.equal((await challengeFor(host, signer)).status, 401);
+    assert.equal((await submit(host, saved)).status, 401);
+  }
+  for (const token of oldSessions) await checkBoth(token, 401);
+  await checkBoth(await issue(a, b, replacement), 200);
+  await checkBoth(await issue(b, a, replacement), 200);
+  await checkBoth(siblingSession, 200);
+  assert.throws(() => operator(a, rotate), /old key is not enrolled/);
+  console.log('Rotation on A enabled fresh logins with the new key on both hosts and invalidated old proofs and sessions.');
 }
 
 try {
@@ -290,6 +327,7 @@ try {
   assert.equal((await call(b, '/logout', expiring)).status, 401);
   console.log('Both hosts rejected expired sessions and failed closed when the database denied reads.');
   await checkRevocation();
+  await checkRotation();
 } finally {
   try { compose(['down', '--volumes', '--remove-orphans']); }
   finally { await rm(directory, { recursive: true, force: true }); }

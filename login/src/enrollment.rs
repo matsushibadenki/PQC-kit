@@ -1,8 +1,59 @@
 //! Operator-only commands. The running HTTP service needs only SELECT on the registry.
 use crate::{Enrollment, Id};
-use sqlx::Connection;
-use sqlx::PgConnection;
-use std::{env, error::Error, ffi::OsString, path::Path};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
+use std::{
+    env,
+    error::Error,
+    ffi::{OsStr, OsString},
+    path::Path,
+};
+
+const USAGE: &str = "usage: pqc-login enroll FILE | revoke ACCOUNT KEY_ID_HEX | rotate ACCOUNT OLD_KEY_ID_HEX NEW_FILE";
+
+struct DeviceKey {
+    account: String,
+    id: Id,
+    public_key: Vec<u8>,
+}
+
+impl DeviceKey {
+    fn read(path: &Path) -> Result<Self, Box<dyn Error>> {
+        let record = Enrollment::read(path)?;
+        if !(1..=255).contains(&record.account.len()) {
+            return Err("expected an account of 1 to 255 bytes".into());
+        }
+        let public_key = hex::decode(record.public_key)?;
+        let id = pqc_kit::signer_key_id(&public_key)?;
+        Ok(Self {
+            account: record.account,
+            id,
+            public_key,
+        })
+    }
+}
+
+fn key_id(arg: &OsStr) -> Result<Id, Box<dyn Error>> {
+    Ok(hex::FromHex::from_hex(
+        arg.to_str().ok_or("invalid key ID")?,
+    )?)
+}
+
+async fn registry_change<'a>(
+    db: &'a mut PgConnection,
+    audience: &str,
+) -> Result<Transaction<'a, Postgres>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    // Order changes against challenge admission and session grants. Always take the locks in this order.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 437127))")
+        .bind(audience)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 437126))")
+        .bind(audience)
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
 
 pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let audience = env::var("PQC_LOGIN_AUDIENCE")?;
@@ -12,39 +63,24 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let mut db = PgConnection::connect(&env::var("PQC_LOGIN_DATABASE_URL")?).await?;
     match args {
         [cmd, path] if cmd == "enroll" => {
-            let record = Enrollment::read(Path::new(path))?;
-            if !(1..=255).contains(&record.account.len()) {
-                return Err("expected an account of 1 to 255 bytes".into());
-            }
-            let public_key = hex::decode(record.public_key)?;
-            let id = pqc_kit::signer_key_id(&public_key)?;
+            let device = DeviceKey::read(Path::new(path))?;
             sqlx::query(
                 "INSERT INTO pqc_login.enrollments AS e (audience, account, key_id, public_key)
                 VALUES ($1,$2,$3,$4) ON CONFLICT (audience, account, key_id)
                 DO UPDATE SET public_key=EXCLUDED.public_key WHERE e.public_key IS NULL",
             )
             .bind(&audience)
-            .bind(&record.account)
-            .bind(id.as_slice())
-            .bind(public_key)
+            .bind(&device.account)
+            .bind(device.id.as_slice())
+            .bind(device.public_key)
             .execute(&mut db)
             .await?;
-            println!("{}", hex::encode(id));
+            println!("{}", hex::encode(device.id));
         }
         [cmd, account, key] if cmd == "revoke" => {
             let account = account.to_str().ok_or("invalid account")?;
-            let key: Id = hex::FromHex::from_hex(key.to_str().ok_or("invalid key ID")?)?;
-            let mut tx = db.begin().await?;
-            // Issuers hold one of these locks until commit. Take both in fixed order before
-            // the cascading delete so admission, proof consumption and revocation are ordered.
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 437127))")
-                .bind(&audience)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 437126))")
-                .bind(&audience)
-                .execute(&mut *tx)
-                .await?;
+            let key = key_id(key)?;
+            let mut tx = registry_change(&mut db, &audience).await?;
             sqlx::query(
                 "DELETE FROM pqc_login.enrollments WHERE audience=$1 AND account=$2 AND key_id=$3",
             )
@@ -55,7 +91,49 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             .await?;
             tx.commit().await?;
         }
-        _ => return Err("usage: pqc-login enroll FILE | revoke ACCOUNT KEY_ID_HEX".into()),
+        [cmd, account, old_key, path] if cmd == "rotate" => {
+            let account = account.to_str().ok_or("invalid account")?;
+            let old_id = key_id(old_key)?;
+            let new = DeviceKey::read(Path::new(path))?;
+            if new.account != account {
+                return Err("replacement account does not match".into());
+            }
+            if new.id == old_id {
+                return Err("replacement must use a different key".into());
+            }
+
+            let mut tx = registry_change(&mut db, &audience).await?;
+            let removed = sqlx::query(
+                "DELETE FROM pqc_login.enrollments
+                WHERE audience=$1 AND account=$2 AND key_id=$3 AND public_key IS NOT NULL",
+            )
+            .bind(&audience)
+            .bind(account)
+            .bind(old_id.as_slice())
+            .execute(&mut *tx)
+            .await?;
+            if removed.rows_affected() != 1 {
+                return Err("old key is not enrolled for this account and audience".into());
+            }
+            // A conflicting enrollment (including a migration placeholder) may own sessions.
+            // Rolling back also restores every attempt and session deleted by the cascade.
+            let inserted = sqlx::query(
+                "INSERT INTO pqc_login.enrollments(audience, account, key_id, public_key)
+                VALUES ($1,$2,$3,$4) ON CONFLICT (audience, account, key_id) DO NOTHING",
+            )
+            .bind(&audience)
+            .bind(account)
+            .bind(new.id.as_slice())
+            .bind(new.public_key)
+            .execute(&mut *tx)
+            .await?;
+            if inserted.rows_affected() != 1 {
+                return Err("replacement key already exists for this account and audience".into());
+            }
+            tx.commit().await?;
+            println!("{}", hex::encode(new.id));
+        }
+        _ => return Err(USAGE.into()),
     }
     Ok(())
 }
