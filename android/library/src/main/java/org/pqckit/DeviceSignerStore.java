@@ -3,6 +3,9 @@ package org.pqckit;
 import android.content.Context;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Base64;
 
 import java.io.DataInputStream;
@@ -64,16 +67,45 @@ public final class DeviceSignerStore {
         try {
             byte[] publicKey = PqcKit.signerPublicKey(seed);
             String alias = alias(publicKey);
-            // Serialize key creation across store instances and application processes.
-            synchronized (DeviceSignerStore.class) {
-                try (FileOutputStream lock = new FileOutputStream(new File(directory, PREFIX + "lock"), true);
-                     FileLock ignored = lock.getChannel().lock()) {
-                    saveLocked(seed, alias);
-                }
-            }
+            withStoreLock(() -> saveLocked(seed, alias));
             return publicKey;
         } finally {
             Arrays.fill(seed, (byte) 0);
+        }
+    }
+
+    private interface StoreMutation {
+        void run() throws IOException, GeneralSecurityException;
+    }
+
+    // All mutations share one stable lock file, including stores opened by other processes.
+    private void withStoreLock(StoreMutation mutation) throws IOException, GeneralSecurityException {
+        synchronized (DeviceSignerStore.class) {
+            try (FileOutputStream lock = new FileOutputStream(new File(directory, PREFIX + "lock"), true);
+                 FileLock ignored = lock.getChannel().lock()) {
+                mutation.run();
+            }
+        }
+    }
+
+    /** Remove this public key's local credential. Repeating removal also cleans up a partial removal. */
+    public void remove(byte[] enrolledPublicKey) throws IOException, GeneralSecurityException {
+        String alias = alias(enrolledPublicKey);
+        withStoreLock(() -> {
+            KeyStore keys = keyStore();
+            if (keys.containsAlias(alias)) keys.deleteEntry(alias);
+            // Keep the published record until the staging file is gone. A failed cleanup
+            // then leaves the credential unusable and a repeat save cannot silently replace it.
+            removeIfPresent(new File(directory, alias + ".tmp"));
+            removeIfPresent(new File(directory, alias));
+        });
+    }
+
+    private static void removeIfPresent(File file) throws IOException {
+        try {
+            Os.remove(file.getPath());
+        } catch (ErrnoException e) {
+            if (e.errno != OsConstants.ENOENT) throw new IOException("Could not remove " + file.getName(), e);
         }
     }
 

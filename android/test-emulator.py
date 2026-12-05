@@ -29,7 +29,7 @@ report = device("shell", "am", "instrument", "-w",
                 "org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation")
 print(report)
 if not {"INSTRUMENTATION_RESULT: profile1=passed", "INSTRUMENTATION_RESULT: enrollment=saved",
-        "INSTRUMENTATION_CODE: -1"}.issubset(report.splitlines()):
+        "INSTRUMENTATION_RESULT: removal=interrupted", "INSTRUMENTATION_CODE: -1"}.issubset(report.splitlines()):
     raise SystemExit("The installed AAR consumer did not pass the Profile 1 checks")
 with tempfile.TemporaryDirectory(prefix="pqc-android-") as exchange:
     for name in ("android.envelope", "android.signature"):

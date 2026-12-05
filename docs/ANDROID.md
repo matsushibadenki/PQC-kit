@@ -85,6 +85,18 @@ Each signer has its own Android Keystore AES-256-GCM key. The app's no-backup di
 
 [Android Keystore key parameters · Android Keystoreの鍵設定 · Android Keystore 密钥参数](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder)
 
+### Removing an enrolled signer · 登録した署名鍵の削除 · 删除已登记的签名密钥
+
+```java
+store.remove(enrolledPublicKey);
+```
+
+Pass the public key returned by `save`. The store deletes that signer’s wrapping key first, then its temporary and published ciphertext files. Keep the public key until the call succeeds so the app can retry after an exception or restart. Repeated removal is safe. For device unenrollment, also revoke the public key on the service so it can reject outstanding challenges and responses already signed by the device.
+
+`save` が返した公開鍵を渡します。対象の保護鍵を先に消去し、続いて暗号化された一時ファイルと保存済みファイルを削除します。例外やアプリの再起動後に同じ呼び出しで再試行できるよう、成功するまでは公開鍵を保持してください。削除済みの鍵をもう一度指定しても成功します。端末の登録解除ではサービス側の公開鍵も失効させ、発行済みチャレンジや端末がすでに署名した応答を拒否できるようにしてください。
+
+传入 `save` 返回的公钥。存储接口先删除该签名密钥的保护密钥，再删除临时和已保存的密文文件。调用成功前请保留公钥，以便在出现异常或应用重启后重试。重复删除也会成功。注销设备时还应在服务端撤销该公钥，以拒绝未完成的挑战及设备已签署的应答。
+
 ## Device login · デバイス認証 · 设备认证
 
 ```java

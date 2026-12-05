@@ -41,6 +41,8 @@ public final class Profile1Instrumentation extends Instrumentation {
                 byte[] enrolled = store.save(fixture("signer.seed"));
                 check(Arrays.equals(enrolled, fixture("signer.pub")), "saved signer identity");
                 check(Arrays.equals(enrolled, store.save(fixture("signer.seed"))), "repeat enrollment");
+                beginInterruptedRemoval(store);
+                result.putString("removal", "interrupted");
                 result.putString("enrollment", "saved");
                 result.putString("profile1", "passed");
             }
@@ -87,16 +89,84 @@ public final class Profile1Instrumentation extends Instrumentation {
         result.putString("frozen", Base64.encodeToString(PqcKit.respond(seed, frozen, account, audience), Base64.NO_WRAP));
         DeviceSignerStore store = new DeviceSignerStore(getTargetContext());
         byte[] publicKey = fixture("signer.pub");
+        retryInterruptedRemoval(store, live, account, audience);
         byte[] response = store.respond(publicKey, live, account, audience);
         checkStoredSignerFailures(store, publicKey, live, account, audience);
         result.putString("live", Base64.encodeToString(response, Base64.NO_WRAP));
     }
 
+    private static String signerAlias(byte[] publicKey) throws GeneralSecurityException {
+        byte[] id = MessageDigest.getInstance("SHA-256").digest(publicKey);
+        return "org.pqckit.device-signer.v1." + Base64.encodeToString(id,
+                Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+    }
+
+    // A second, reproducible test credential. The original enrollment signs the live Rust challenge.
+    private byte[] removalTestSeed() throws IOException {
+        byte[] seed = fixture("signer.seed");
+        seed[0] ^= 1;
+        return seed;
+    }
+
+    private void beginInterruptedRemoval(DeviceSignerStore store) throws Exception {
+        byte[] seed = removalTestSeed();
+        byte[] publicKey = PqcKit.signerPublicKey(seed);
+        String alias = signerAlias(publicKey);
+        File dir = getTargetContext().getNoBackupFilesDir();
+        File record = new File(dir, alias);
+        File staged = new File(dir, alias + ".tmp");
+        // Reset only this test credential if the previous test run stopped at the injected fault.
+        File blocker = new File(staged, "test-blocker");
+        if (blocker.exists()) check(blocker.delete(), "reset cleanup fault");
+        store.remove(publicKey);
+
+        store.save(seed);
+        check(staged.createNewFile(), "stage file for normal removal");
+        store.remove(publicKey);
+        KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+        keys.load(null);
+        check(!keys.containsAlias(alias) && !record.exists() && !staged.exists(), "complete removal");
+
+        store.save(seed);
+        check(staged.mkdir() && blocker.createNewFile(), "inject staging cleanup failure");
+        try {
+            store.remove(publicKey);
+            throw new AssertionError("cleanup failure was not reported");
+        } catch (IOException expected) {
+            check(!keys.containsAlias(alias) && record.isFile() && staged.isDirectory(),
+                    "interrupted after key deletion");
+        }
+    }
+
+    private void retryInterruptedRemoval(DeviceSignerStore store, byte[] live, String account,
+                                        String audience) throws Exception {
+        byte[] publicKey = PqcKit.signerPublicKey(removalTestSeed());
+        String alias = signerAlias(publicKey);
+        File dir = getTargetContext().getNoBackupFilesDir();
+        File record = new File(dir, alias);
+        File staged = new File(dir, alias + ".tmp");
+        check(record.isFile() && staged.isDirectory(), "partial removal survived process restart");
+        expectMissingSigner(store, publicKey, live, account, audience);
+        check(new File(staged, "test-blocker").delete(), "release injected cleanup fault");
+        store.remove(publicKey);
+        store.remove(publicKey);
+        check(!record.exists() && !staged.exists(), "retry removed encrypted record");
+        expectMissingSigner(store, publicKey, live, account, audience);
+    }
+
+    private static void expectMissingSigner(DeviceSignerStore store, byte[] publicKey,
+                                            byte[] live, String account, String audience) throws Exception {
+        try {
+            store.respond(publicKey, live, account, audience);
+            throw new AssertionError("removed signer produced a response");
+        } catch (UnrecoverableKeyException expected) {
+            // Key lookup failed before the challenge could be signed.
+        }
+    }
+
     private void checkStoredSignerFailures(DeviceSignerStore store, byte[] publicKey,
                                            byte[] live, String account, String audience) throws Exception {
-        byte[] id = MessageDigest.getInstance("SHA-256").digest(publicKey);
-        String alias = "org.pqckit.device-signer.v1." + Base64.encodeToString(id,
-                Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+        String alias = signerAlias(publicKey);
         File record = new File(getTargetContext().getNoBackupFilesDir(), alias);
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
@@ -125,7 +195,7 @@ public final class Profile1Instrumentation extends Instrumentation {
         } catch (UnrecoverableKeyException expected) {
             check(!keys.containsAlias(alias), "restore recreated missing key");
         } finally {
-            check(record.delete(), "test record cleanup");
+            store.remove(publicKey);
         }
     }
 
