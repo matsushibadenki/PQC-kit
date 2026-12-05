@@ -15,10 +15,14 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
+from uuid import uuid4
+
+from login_rotation_test import RotationRegistry
 
 root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("serial", help="disposable emulator serial")
+parser.add_argument("--rotate", action="store_true", help="rotate a legacy enrollment on a 16 KiB emulator with PostgreSQL")
 args = parser.parse_args()
 if not re.fullmatch(r"emulator-\d+", args.serial):
     parser.error("select a disposable Android emulator")
@@ -76,6 +80,8 @@ class Relay(BaseHTTPRequestHandler):
             response = backend.getresponse()
             data = response.read()
             counts[self.path, response.status] += 1
+            if response.status == 401:
+                self.server.last_rejection = time.monotonic()
             self.send_response(response.status)
             for h in ("Content-Type", "x-login-attempt"):
                 if response.getheader(h):
@@ -95,8 +101,10 @@ def stop(process):
     process.wait(timeout=10)
 
 
-def check_counts(challenges, proofs):
+def check_counts(challenges, proofs, *, old_rejected=False):
     expected = Counter({("/login/challenge", 200): challenges, ("/login/verify", 200): proofs, ("/me", 200): proofs})
+    if old_rejected:
+        expected.update({(path, 401): 1 for path in ("/login/challenge", "/login/verify", "/me")})
     if +counts != +expected:
         raise RuntimeError(f"Unexpected Rust HTTP counts: {counts}")
 
@@ -110,7 +118,18 @@ with ExitStack() as stack:
     port = relay.server_port
     origin = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if not k.startswith("PQC_LOGIN_")}
-    backend = subprocess.Popen([root / "target/debug/pqc-login", record], stdout=subprocess.PIPE, text=True,
+    server_args = [root / "target/debug/pqc-login"]
+    instrumentation_args = []
+    if args.rotate:
+        if device("shell", "getconf", "PAGE_SIZE") != "16384":
+            raise RuntimeError("Rotation check requires a 16 KiB emulator")
+        run_id = uuid4().hex
+        registry = RotationRegistry(stack, root, temp, env, origin, record)
+        env = registry.env
+        instrumentation_args = ["-e", "rotationRun", run_id]
+    else:
+        server_args.append(record)
+    backend = subprocess.Popen(server_args, stdout=subprocess.PIPE, text=True,
                                env=dict(env, PQC_LOGIN_PORT="0", PQC_LOGIN_AUDIENCE=origin))
     stack.callback(stop, backend)
     greeting = backend.stdout.readline().strip()
@@ -123,7 +142,7 @@ with ExitStack() as stack:
     stack.callback(device, "reverse", "--remove", f"tcp:{port}")
     for apk in ("debug/sample-debug.apk", "androidTest/debug/sample-debug-androidTest.apk"):
         device("install", "-r", "-t", str(root / "android/sample/build/outputs/apk" / apk))
-    runner = subprocess.Popen(adb + ["shell", "am", "instrument", "-w", "-e", "loginOrigin", origin,
+    runner = subprocess.Popen(adb + ["shell", "am", "instrument", "-w", "-e", "loginOrigin", origin, *instrumentation_args,
         "org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation"], stdout=subprocess.PIPE, text=True)
     stack.callback(device, "shell", "am", "force-stop", "org.pqckit.sample")
     stack.callback(stop, runner)
@@ -135,22 +154,34 @@ with ExitStack() as stack:
         lines.put(None)
 
     threading.Thread(target=read_lines, daemon=True).start()
-    expected_steps = iter(["enroll", "cancel", "approve", "cancel_again"])
+    expected_steps = iter(["enroll", "rotate", "approve", "approve_again", "cancel_again"] if args.rotate else
+                          ["enroll", "cancel", "approve", "cancel_again"])
     result = []
     while (line := lines.get(timeout=45)) is not None:
+        if line.startswith("INSTRUMENTATION_STATUS: rotate_to="):
+            if not args.rotate or next(expected_steps, None) != "rotate":
+                raise RuntimeError("Unexpected rotation request")
+            check_counts(2, 1)
+            old_deadline = registry.rotate(line.partition("=")[2])
+            device("shell", "run-as", "org.pqckit.sample", "touch", "files/rotated-" + run_id)
+            continue
         result.append(line)
         if line.startswith("INSTRUMENTATION_STATUS: login_step="):
             step = line.split("=")[1]
             if step != next(expected_steps):
                 raise RuntimeError("Unexpected prompt order")
-            if step == "approve":
-                check_counts(1, 0)
-            elif step == "cancel_again":
-                check_counts(2, 1)
             print(f"System credential prompt: {step}", flush=True)
             answer(step)
-    if (next(expected_steps, None) or "INSTRUMENTATION_RESULT: login_approval=passed" not in result
+    name = "login_rotation" if args.rotate else "login_approval"
+    if (next(expected_steps, None) or f"INSTRUMENTATION_RESULT: {name}=passed" not in result
             or "INSTRUMENTATION_CODE: -1" not in result or runner.wait() != 0):
         raise RuntimeError("\n".join(result))
-    check_counts(3, 1)
-    print("3 challenges, 1 signing call, 1 verification, 1 Rust session accepted by /me.")
+    if args.rotate:
+        check_counts(5, 3, old_rejected=True)
+        if relay.last_rejection >= old_deadline:
+            raise RuntimeError("Old credentials could have expired before the rejection")
+        print("Legacy session, pending proof and new challenge rejected (401). "
+              "Replacement logins: two PIN approvals, two signatures and usable sessions; cancellation signed nothing.")
+    else:
+        check_counts(3, 1)
+        print("3 challenges, 1 signing call, 1 verification, 1 Rust session accepted by /me.")

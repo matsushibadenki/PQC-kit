@@ -50,6 +50,24 @@ cargo build --locked -p pqc-login
 python3 android/test-login-approval.py emulator-5554
 ```
 
+### Rotate a legacy login key · 従来のログイン鍵からの切り替え · 轮换旧版登录密钥
+
+With Docker running and the APKs built as above, run the following on a disposable 16 KiB emulator. The runner creates a temporary PostgreSQL 17 database and invokes the operator’s `pqc-login rotate` command after the device has protected its new key. The Android app sends only the replacement public key to the operator.
+
+Dockerを起動し、上記の手順でAPKをビルドして、専用の16 KiBエミュレータで次を実行します。テストは一時的なPostgreSQL 17を用意し、端末が新鍵の保護を完了してから管理者用の `pqc-login rotate` を実行します。端末から管理者に渡すのは新しい公開鍵だけです。
+
+启动 Docker，按上文构建 APK，然后在专用的 16 KiB 模拟器上运行以下命令。测试创建临时 PostgreSQL 17 数据库，待设备保护好新密钥后执行管理员命令 `pqc-login rotate`。设备只向管理员传递新公钥。
+
+```sh
+python3 android/test-login-approval.py --rotate emulator-5554
+```
+
+On the API 36.1 emulator, the legacy `save` key established a working session and obtained a second, unused challenge. After rotation, the same running service returned 401 for the old key’s signed response and bearer before either expired, and refused a fresh challenge for that key. Two successive logins with the new `saveForLogin` key each required a separate system PIN confirmation and produced usable sessions. Cancelling the third prompt produced no signature or session.
+
+API 36.1エミュレータでは、従来の `save` 鍵でセッションを取得し、別の未使用チャレンジを確保しました。切り替え後、同じサーバーは旧鍵の署名応答とセッションをそれぞれ期限前に401で拒否し、旧鍵への新規チャレンジも拒否しました。新しい `saveForLogin` 鍵での連続2回のログインには毎回OSのPIN承認が必要で、両方のセッションが利用できました。3回目の取消では署名もセッション発行もありませんでした。
+
+在 API 36.1 模拟器上，旧版 `save` 密钥取得了可用会话和另一份尚未使用的挑战。轮换后，同一服务在有效期内以 401 拒绝了旧密钥的签名应答和会话，也拒绝为旧密钥签发新挑战。用新的 `saveForLogin` 密钥连续登录两次，每次都需要单独在系统界面确认 PIN，两个会话均可使用。第三次取消后没有签名，也没有签发会话。
+
 ## Build and install · ビルドと導入 · 构建与接入
 
 Use JDK 21, Python 3, rustup, and an Android SDK with platform 35, build-tools 35.0.0 and NDK 28.2.13676358. Set `JAVA_HOME` and `ANDROID_HOME`, and put rustup’s Cargo and rustc first on `PATH`. The native build script supports macOS and Linux hosts.

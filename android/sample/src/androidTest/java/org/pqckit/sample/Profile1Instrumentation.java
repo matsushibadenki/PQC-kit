@@ -33,7 +33,11 @@ public final class Profile1Instrumentation extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if (arguments.containsKey("loginOrigin")) {
+            if (arguments.containsKey("rotationRun")) {
+                org.pqckit.LoginRotationCheck.run(this, arguments.getString("loginOrigin"),
+                        arguments.getString("rotationRun"), fixture("signer.seed"));
+                result.putString("login_rotation", "passed");
+            } else if (arguments.containsKey("loginOrigin")) {
                 org.pqckit.LoginApprovalCheck.run(this, arguments.getString("loginOrigin"), fixture("signer.seed"));
                 result.putString("login_approval", "passed");
             } else if (arguments.containsKey("live")) {
