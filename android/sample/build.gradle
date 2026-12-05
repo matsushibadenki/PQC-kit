@@ -5,9 +5,19 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId 'org.pqckit.sample'
+        versionCode providers.gradleProperty('pqcSampleVersionCode').getOrElse('1').toInteger()
         minSdk 24
         targetSdk 35
         testInstrumentationRunner 'org.pqckit.sample.Profile1Instrumentation'
+    }
+    buildTypes {
+        minified {
+            initWith release
+            applicationIdSuffix '.r8'
+            signingConfig signingConfigs.debug
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
     }
     sourceSets.androidTest.assets.srcDir rootProject.file('../swift/Tests/PQCKitTests/Profile1')
 }

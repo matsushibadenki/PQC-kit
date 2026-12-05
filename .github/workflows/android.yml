@@ -56,12 +56,25 @@ jobs:
             "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-linux-android
       - name: Build the release AAR and its Java consumer
-        run: ./android/gradlew -p android --no-daemon :library:assembleRelease :sample:assembleDebug :sample:assembleDebugAndroidTest
+        run: ./android/gradlew -p android --no-daemon :library:assembleRelease :sample:assembleDebug :sample:assembleDebugAndroidTest :sample:assembleMinified :sample:bundleMinified
+      - name: Verify the APKs delivered for an arm64 device
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar -o bundletool.jar
+          echo '675786493983787ffa11550bdb7c0715679a44e1643f3ff980a529e9c822595c  bundletool.jar' | sha256sum -c -
+          echo '{"supportedAbis":["arm64-v8a"],"supportedLocales":["en-US"],"screenDensity":420,"sdkVersion":36}' > arm64.json
+          java -jar bundletool.jar build-apks --device-spec=arm64.json --output=sample.apks \
+            --bundle="$GITHUB_WORKSPACE/android/sample/build/outputs/bundle/minified/sample-minified.aab"
+          java -jar bundletool.jar extract-apks --device-spec=arm64.json --apks=sample.apks --output-dir=splits
+          python3 "$GITHUB_WORKSPACE/android/verify-packages.py" --splits splits
       - name: Check the packaged JNI library and test fixtures
         id: verify
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 android/test_page_alignment.py
           python3 android/verify-packages.py
+          python3 android/verify-packages.py --minified
           sha256sum android/library/build/outputs/aar/library-release.aar | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
         shell: bash

@@ -16,3 +16,4 @@ xcuserdata/
 /android/**/build/
 /android/local.properties
 /android/.idea/
+/android/__pycache__/

@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use pqc_kit::{
     Signer, VerifierKeyring,
     device_auth::{AuthError, Challenge, DeviceVerifier, LoginSession, Response},
@@ -351,46 +352,133 @@ fn node_client_exchange() {
 #[test]
 #[ignore = "run android/test-emulator.py with the installed arm64 Java sample"]
 fn android_client_exchange() {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    use std::{env, fs, process::Command};
+    check_android_exchange("org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation");
+}
 
-    let serial = env::var("PQC_ANDROID_SERIAL").unwrap();
+#[test]
+#[ignore = "run android/test-emulator.py --minified with the shrunk arm64 Java sample"]
+fn android_minified_client_exchange() {
+    check_android_exchange(MINIFIED_COMPONENT);
+}
+
+const MINIFIED_COMPONENT: &str = "org.pqckit.sample.r8/org.pqckit.sample.MinifiedInstrumentation";
+
+fn android_instrument(component: &str, arguments: &[(&str, &str)]) -> String {
+    use std::{env, process::Command};
+
+    let mut adb = Command::new("adb");
+    adb.args([
+        "-s",
+        &env::var("PQC_ANDROID_SERIAL").unwrap(),
+        "shell",
+        "am",
+        "instrument",
+        "-w",
+    ]);
+    for &(name, value) in arguments {
+        adb.args(["-e", name, value]);
+    }
+    let output = adb.arg(component).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        report
+            .lines()
+            .any(|line| line == "INSTRUMENTATION_CODE: -1"),
+        "{report}"
+    );
+    report
+}
+
+fn android_result(report: &str, name: &str) -> Vec<u8> {
+    let prefix = format!("INSTRUMENTATION_RESULT: {name}=");
+    let value = report
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix))
+        .unwrap();
+    STANDARD.decode(value).unwrap()
+}
+
+fn check_android_exchange(component: &str) {
+    use std::fs;
+
     check_client_exchange(|dir| {
-        let mut adb = Command::new("adb");
-        adb.args(["-s", &serial, "shell", "am", "instrument", "-w"]);
-        for name in ["frozen", "live"] {
-            let json = fs::read(dir.join(format!("{name}.challenge"))).unwrap();
-            adb.args(["-e", name, &STANDARD.encode(json)]);
-        }
-        let output = adb
-            .arg("org.pqckit.sample.test/org.pqckit.sample.Profile1Instrumentation")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let report = std::str::from_utf8(&output.stdout).unwrap();
-        assert!(
-            report
-                .lines()
-                .any(|line| line == "INSTRUMENTATION_CODE: -1"),
-            "{report}"
+        let fixture_seed = include_bytes!("../../swift/Tests/PQCKitTests/Profile1/signer.seed");
+        let challenge =
+            |name| STANDARD.encode(fs::read(dir.join(format!("{name}.challenge"))).unwrap());
+        let report = android_instrument(
+            component,
+            &[
+                ("seed", &STANDARD.encode(fixture_seed)),
+                ("frozen", &challenge("frozen")),
+                ("live", &challenge("live")),
+            ],
         );
         for name in ["frozen", "live"] {
-            let prefix = format!("INSTRUMENTATION_RESULT: {name}=");
-            let encoded = report
-                .lines()
-                .find_map(|line| line.strip_prefix(&prefix))
-                .unwrap();
             fs::write(
                 dir.join(format!("{name}.response")),
-                STANDARD.decode(encoded).unwrap(),
+                android_result(&report, name),
             )
             .unwrap();
         }
     });
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py --splits OLD --upgrade-to NEW on a 16 KiB emulator"]
+fn android_split_upgrade_keeps_signer() {
+    use std::{env, path::Path, process::Command};
+
+    let report = android_instrument(MINIFIED_COMPONENT, &[("action", "enroll")]);
+    let public_key = android_result(&report, "publicKey");
+    let key_id = signer_key_id(&public_key).unwrap();
+    let keys = VerifierKeyring::new([&public_key]).unwrap();
+    let verifier = DeviceVerifier::new("device-鍵", FILES, keys).unwrap();
+    let encoded_key = STANDARD.encode(&public_key);
+    let authenticate = || {
+        let login = LoginSession::generate().unwrap();
+        let challenge = verifier.issue_for_session(key_id, &login).unwrap();
+        let report = android_instrument(
+            MINIFIED_COMPONENT,
+            &[
+                ("action", "authenticate"),
+                ("publicKey", &encoded_key),
+                (
+                    "live",
+                    &STANDARD.encode(serde_json::to_vec(&challenge).unwrap()),
+                ),
+            ],
+        );
+        let response: Response = serde_json::from_slice(&android_result(&report, "live")).unwrap();
+        assert_eq!(response.nonce, challenge.nonce);
+        assert_eq!(verifier.verify_for_session(&response, &login), Ok(()));
+        assert_eq!(
+            verifier.verify_for_session(&response, &login),
+            Err(AuthError::Rejected)
+        );
+        challenge.nonce
+    };
+
+    let original_nonce = authenticate();
+    // Keep this verifier and its single enrollment alive across the actual package replacement.
+    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/install_splits.py");
+    let status = Command::new(env::var_os("PQC_ANDROID_PYTHON").unwrap())
+        .arg(installer)
+        .arg(env::var_os("PQC_ANDROID_SERIAL").unwrap())
+        .arg(env::var_os("PQC_ANDROID_UPDATE_SPLITS").unwrap())
+        .arg(env::var_os("PQC_ANDROID_UPDATE_VERSION").unwrap())
+        .status()
+        .unwrap();
+    assert!(status.success(), "split update failed: {status}");
+    assert_ne!(original_nonce, authenticate());
+    android_instrument(
+        MINIFIED_COMPONENT,
+        &[("action", "remove"), ("publicKey", &encoded_key)],
+    );
 }
 
 fn check_client_exchange(run_client: impl FnOnce(&std::path::Path)) {

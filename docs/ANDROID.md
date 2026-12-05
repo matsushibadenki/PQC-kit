@@ -32,18 +32,95 @@ dependencies { implementation files('libs/library-release.aar') }
 
 ## CI build · CIビルド · CI 构建
 
-The Android workflow runs for pull requests and pushes to `main` that change the Android package, Rust core, workspace dependencies or shared fixtures. It builds the release AAR, then checks that the Java sample APK contains the same arm64 JNI library and that the instrumentation APK contains the seven fixtures in their original form. A successful run provides the AAR as `pqc-android-arm64-v8a-<attempt>`, with the attempt number distinguishing reruns.
+The Android workflow runs for pull requests and pushes to `main` that change the Android package, Rust core, workspace dependencies or shared fixtures. It builds the release AAR, then checks that the Java sample APK contains the same arm64 JNI library and that the instrumentation APK contains the seven fixtures in their original form. It also inspects the minified APK for a release-mode R8 DEX and the same JNI library. A successful run provides the AAR as `pqc-android-arm64-v8a-<attempt>`, with the attempt number distinguishing reruns.
 
-Androidパッケージ、Rustコア、ワークスペースの依存定義、共通テストデータを変更するPRと `main` へのpushでCIが動きます。リリースAARを生成し、JavaサンプルAPK内のarm64 JNIライブラリがAAR内のものと一致すること、テストAPK内の固定データ7件が原本と一致することを確認します。成功した実行から、実行回数を末尾に付けた `pqc-android-arm64-v8a-<attempt>` という名前でAARを取得できます。
+Androidパッケージ、Rustコア、ワークスペースの依存定義、共通テストデータを変更するPRと `main` へのpushでCIが動きます。リリースAARを生成し、JavaサンプルAPK内のarm64 JNIライブラリがAAR内のものと一致すること、テストAPK内の固定データ7件が原本と一致することを確認します。縮小版APKでも、DEXがR8のリリースモードで生成され、同じJNIライブラリが入っていることを検査します。成功した実行から、実行回数を末尾に付けた `pqc-android-arm64-v8a-<attempt>` という名前でAARを取得できます。
 
-修改 Android 包、Rust 核心、工作区依赖定义或共享测试数据的拉取请求和推送到 `main` 的提交会触发 CI。工作流构建发行版 AAR，核对 Java 示例 APK 中的 arm64 JNI 库与 AAR 一致，并逐字节比对测试 APK 中的七个固定测试文件。成功后可下载名为 `pqc-android-arm64-v8a-<attempt>` 的 AAR 构建产物，末尾的运行次数可区分重跑结果。
+修改 Android 包、Rust 核心、工作区依赖定义或共享测试数据的拉取请求和推送到 `main` 的提交会触发 CI。工作流构建发行版 AAR，核对 Java 示例 APK 中的 arm64 JNI 库与 AAR 一致，并逐字节比对测试 APK 中的七个固定测试文件。此外，还会检查精简版 APK 中的 DEX 由 R8 以发布模式生成，且 JNI 库与 AAR 一致。成功后可下载名为 `pqc-android-arm64-v8a-<attempt>` 的 AAR 构建产物，末尾的运行次数可区分重跑结果。
 
 ```sh
-./android/gradlew -p android --no-daemon :library:assembleRelease :sample:assembleDebug :sample:assembleDebugAndroidTest
+./android/gradlew -p android --no-daemon :library:assembleRelease :sample:assembleDebug :sample:assembleDebugAndroidTest :sample:assembleMinified
 python3 android/verify-packages.py
+python3 android/verify-packages.py --minified
 ```
 
 [GitHub Actions workflow · ワークフロー定義 · 工作流定义](../.github/workflows/android.yml) · [Release candidate checksums · リリース候補のSHA-256照合 · 候选版本摘要校验](NODE-DISTRIBUTION.md#release-candidates--リリース候補の照合--候选版本校验)
+
+## 16 KiB page alignment · 16 KiBページ境界 · 16 KiB 页对齐
+
+The package checks above inspect every `PT_LOAD` segment in the AAR’s arm64 JNI library. Each segment must declare a power-of-two alignment of at least 16 KiB, with matching file and virtual-address offsets modulo that alignment. The debug and R8 APKs must contain the same library, uncompressed, with its data starting on a 16 KiB boundary. To cross-check the APK layout with Android SDK Build Tools, run the commands below.
+
+上の検査では、AAR内のarm64 JNIライブラリの全ロードセグメント（`PT_LOAD`）について、指定アラインメントが16 KiB以上の2のべき乗であり、ファイルオフセットと仮想アドレスの剰余が一致することを確認します。debug版とR8版のAPKでは、同じライブラリが無圧縮で格納され、データの先頭が16 KiB境界にあることも確認します。APK内の配置は、次のAndroid SDK Build Toolsのコマンドでも照合できます。
+
+上述检查会验证 AAR 中 arm64 JNI 库的每个 `PT_LOAD` 段。各段声明的对齐值须为不小于 16 KiB 的二次幂，文件偏移与虚拟地址对该值取模的结果须相同。调试版和 R8 版 APK 必须以未压缩形式包含同一份库，且库数据从 16 KiB 边界开始。可使用以下 Android SDK Build Tools 命令复核 APK 布局。
+
+```sh
+zipalign="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+"$zipalign" -c -P 16 4 android/sample/build/outputs/apk/debug/sample-debug.apk
+"$zipalign" -c -P 16 4 android/sample/build/outputs/apk/minified/sample-minified.apk
+```
+
+[Android page-size guide · Androidのページサイズ対応 · Android 页面大小支持](https://developer.android.com/guide/practices/page-sizes)
+
+### 16 KiB emulator · 16 KiBエミュレータ · 16 KiB 模拟器
+
+Create an arm64 virtual device with the Google APIs 16 KiB system image (`system-images;android-36.1;google_apis_ps16k;arm64-v8a`). After it finishes booting, use its serial from `adb devices` in both commands below. Each run reads the kernel page size with `getconf PAGE_SIZE` and requires 16384 before checking the APK and installing it.
+
+Google APIsの16 KiB用システムイメージ（`system-images;android-36.1;google_apis_ps16k;arm64-v8a`）でarm64の仮想端末を作成します。起動が完了したら、以下の両コマンドに `adb devices` で確認した端末のシリアルを指定します。それぞれの実行で `getconf PAGE_SIZE` の値が16384であることを確認してから、APKの内容を検査し、端末にインストールします。
+
+使用 Google APIs 的 16 KiB 系统镜像（`system-images;android-36.1;google_apis_ps16k;arm64-v8a`）创建 arm64 虚拟设备。设备启动完成后，将以下两条测试命令中的序列号替换为 `adb devices` 显示的值。每次运行先通过 `getconf PAGE_SIZE` 确认内核页大小为 16384 字节，再检查并安装 APK。
+
+```sh
+./android/gradlew -p android :sample:assembleDebug :sample:assembleDebugAndroidTest :sample:assembleMinified
+python3 android/test-emulator.py --require-16k emulator-5554
+python3 android/test-emulator.py --require-16k --minified emulator-5554
+```
+
+### App Bundle split installation · App Bundleの分割インストール · App Bundle 分包安装
+
+Use JDK 21 and bundletool 1.18.1. Set `BUNDLETOOL_JAR` to the downloaded JAR and use the serial of a booted 16 KiB arm64 emulator. The commands build the minified App Bundle, read the device configuration and extract the matching APKs. Bundletool uses the local debug keystore for this sample. The runner verifies the R8 base APK and the JNI library in the arm64 split, installs the set together, and compares each installed APK’s SHA-256 with the local files before running Rust device login.
+
+JDK 21とbundletool 1.18.1を使い、`BUNDLETOOL_JAR` に取得したJARのパスを設定します。起動済みの16 KiB arm64エミュレータのシリアルを指定すると、次の手順で縮小版App Bundleからその端末用のAPKを取り出せます。サンプルの分割APKはローカルのデバッグ鍵で署名します。ランナーはbase APKのR8とarm64分割内のJNIを検査して一括インストールし、各APKのSHA-256が端末上でも一致してからRustのデバイス認証を実行します。
+
+使用 JDK 21 和 bundletool 1.18.1，将 `BUNDLETOOL_JAR` 设为已下载的 JAR 路径，并指定已启动的 16 KiB arm64 模拟器序列号。以下命令构建 R8 版 App Bundle，读取设备配置并提取匹配的 APK。示例使用本地调试密钥签名。测试程序检查基础 APK 中的 R8 代码和 arm64 拆分包中的 JNI 库，将各包一同安装，再逐一核对设备上 APK 的 SHA-256，最后运行 Rust 设备认证。
+
+```sh
+./android/gradlew -p android :sample:bundleMinified
+serial=emulator-5554
+split_dir=$(mktemp -d)
+java -jar "$BUNDLETOOL_JAR" get-device-spec --adb="$ANDROID_HOME/platform-tools/adb" \
+  --device-id="$serial" --output="$split_dir/device.json"
+java -jar "$BUNDLETOOL_JAR" build-apks --bundle=android/sample/build/outputs/bundle/minified/sample-minified.aab \
+  --device-spec="$split_dir/device.json" --output="$split_dir/sample.apks"
+java -jar "$BUNDLETOOL_JAR" extract-apks --apks="$split_dir/sample.apks" \
+  --device-spec="$split_dir/device.json" --output-dir="$split_dir/apks"
+python3 android/test-emulator.py --splits "$split_dir/apks" "$serial"
+```
+
+[Google bundletool 1.18.1](https://github.com/google/bundletool/releases/tag/1.18.1) · [Android bundletool guide · Android公式ガイド · Android 官方指南](https://developer.android.com/tools/bundletool)
+
+### In-place upgrade · 上書き更新 · 原地升级
+
+Use the versionCode 1 APKs in `$split_dir/apks` and the device specification from the preceding commands. On the same emulator, build version 2 using the same local debug keystore. For a repeat run, use a fresh test emulator or two increasing version codes starting at the installed version.
+
+上の手順で生成したversionCode 1のAPK（`$split_dir/apks`）と端末構成を使います。同じデバッグ署名鍵でversionCode 2をビルドし、同じエミュレータで実行します。再実行時は、新しいテスト端末を使うか、現在インストールされているversionCodeを起点に2組のAPKを用意してください。
+
+使用上一步生成的 versionCode 1 拆分包（`$split_dir/apks`）和设备配置。使用同一调试签名密钥构建 versionCode 2，并在同一模拟器上运行。重复测试时，可使用新的测试模拟器，或从已安装版本开始构建两个版本号递增的包。
+
+```sh
+./android/gradlew -p android -PpqcSampleVersionCode=2 :sample:bundleMinified
+java -jar "$BUNDLETOOL_JAR" build-apks --bundle=android/sample/build/outputs/bundle/minified/sample-minified.aab \
+  --device-spec="$split_dir/device.json" --output="$split_dir/v2.apks"
+java -jar "$BUNDLETOOL_JAR" extract-apks --apks="$split_dir/v2.apks" \
+  --device-spec="$split_dir/device.json" --output-dir="$split_dir/v2"
+python3 android/test-emulator.py --splits "$split_dir/apks" --upgrade-to "$split_dir/v2" "$serial"
+```
+
+The runner checks the app signing certificate, both installed version codes and every installed APK’s SHA-256. Version 1 creates a random device signer and protects its seed with Android Keystore. Rust registers the public key once. After the in-place update, version 2 receives only that public key and a fresh challenge. On the 16 KiB emulator, the same Rust verifier accepted both responses once and rejected each replay.
+
+ランナーはアプリ署名証明書、端末上の両バージョン番号、各分割APKのSHA-256を照合します。バージョン1が端末内で署名鍵を生成し、Android Keystoreでシードを保護します。Rustが公開鍵を登録するのはこの1回だけです。上書き更新後のバージョン2には、その公開鍵と新しいチャレンジだけを渡します。16 KiBエミュレータで、同じRust検証器が更新前後の応答をそれぞれ1回だけ受理し、再送を拒否しました。
+
+测试程序核对应用签名证书、设备上安装的两个版本号以及每个拆分 APK 的 SHA-256。版本 1 在设备上随机生成签名密钥，并用 Android Keystore 保护种子。Rust 仅登记一次公钥。原地升级后，版本 2 仅收到原公钥和新的挑战。在 16 KiB 模拟器上，同一个 Rust 验证器对升级前后的应答各接受一次，随后均拒绝重放。
 
 ## Java API
 
@@ -136,4 +213,17 @@ Build the sample and test APKs. Pass the serial of a booted arm64 Android emulat
 ```sh
 ./android/gradlew -p android :sample:assembleDebug :sample:assembleDebugAndroidTest
 python3 android/test-emulator.py emulator-5554
+```
+
+### R8 consumer · R8で縮小した利用アプリ · R8 精简版示例
+
+The `minified` sample uses release optimization, a local debug signing key for installation and the keep rules packaged in the AAR. Its instrumentation runs inside the optimized APK. The test encrypts, signs, verifies and decrypts a binary document, then uses a Keystore-backed signer to answer the Rust verifier’s fixed and fresh challenges. The runner supplies the public test seed at runtime.
+
+`minified` サンプルはリリース用の最適化とAAR同梱の保持ルールを使い、エミュレータへの導入用にデバッグ鍵でAPKに署名します。テストは縮小済みAPKの中でバイナリ文書を暗号化・署名・検証・復号します。さらに、実行時に渡した公開のテストシードをKeystoreで保護し、Rust検証器の固定チャレンジと新規チャレンジに応答します。
+
+`minified` 示例使用发布模式优化和 AAR 自带的保留规则，以本地调试密钥签名供模拟器安装。测试在优化后的 APK 内加密二进制文档、签名、验签并解密，再用 Keystore 保护的签名种子应答 Rust 验证器的固定挑战及新挑战。公开的测试种子由测试程序在运行时传入。
+
+```sh
+./android/gradlew -p android :sample:assembleMinified
+python3 android/test-emulator.py --minified emulator-5554
 ```
