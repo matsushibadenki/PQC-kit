@@ -199,7 +199,8 @@ async function checkRotation() {
   const oldId = pqc.signerKeyId(signer.publicKey).toString('hex');
   const replacement = pqc.Signer.generate();
   const newRecord = await copyRecord(a, 'replacement.json', replacement);
-  const rotate = ['rotate', account, oldId, newRecord];
+  const newId = pqc.signerKeyId(replacement.publicKey).toString('hex');
+  const rotate = ['rotate', account, oldId, newRecord, '--confirm', account, audience, newId];
   const sibling = pqc.Signer.generate();
   const siblingFile = await copyRecord(a, 'sibling.json', sibling);
   operator(a, ['enroll', siblingFile]);
@@ -209,6 +210,7 @@ async function checkRotation() {
   for (const host of [a, b]) assert.equal((await challengeFor(host, replacement)).status, 401);
 
   // Force a replacement conflict after the old row's cascading delete. The whole change must roll back.
+  assert.throws(() => operator(a, [...rotate.slice(0, -1), oldId]), /device confirmation mismatch/);
   assert.throws(() => operator(a, ['rotate', account, oldId, siblingFile]), /replacement key already exists/);
   for (const token of oldSessions) await checkBoth(token, 200);
   assert.equal((await submit(b, pending[0])).status, 200);
@@ -300,7 +302,13 @@ try {
   await Promise.all([ready(a), ready(b)]);
   await checkBoth(legacy, 401);
   compose(['cp', record, a + ':/tmp/device.json']);
-  assert.equal(operator(a, ['enroll', '/tmp/device.json']), keyId);
+  const confirmEnrollment = ['enroll', '/tmp/device.json', '--confirm'];
+  for (const tuple of [['bob', audience, keyId], [account, 'https://other.example.test', keyId],
+    [account, audience, '00'.repeat(32)]]) {
+    assert.throws(() => operator(a, [...confirmEnrollment, ...tuple]), /device confirmation mismatch/);
+    await checkBoth(legacy, 401);
+  }
+  assert.equal(operator(a, [...confirmEnrollment, account, audience, keyId]), keyId);
   await checkBoth(legacy, 200);
   assert.equal((await call(b, '/logout', legacy)).status, 204);
   // Use an expired issuance fixture with a matching, otherwise valid signature.

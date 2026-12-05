@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -36,6 +36,13 @@ test('enrolled devices log in over HTTP and receive isolated, revocable sessions
   const initialOrigin = 'http://127.0.0.1';
   await initialize(alice, 'alice', initialOrigin);
   await initialize(bob, 'bob', initialOrigin);
+  // The trusted display must still identify Alice's local signing key if the export is replaced.
+  const aliceRecord = await readFile(join(alice, 'enrollment.json'));
+  await writeFile(join(alice, 'enrollment.json'), await readFile(join(bob, 'enrollment.json')));
+  const fingerprint = JSON.parse(execFileSync(process.execPath, ['login/device.mjs', 'fingerprint', alice]));
+  assert.deepEqual(fingerprint, { account: 'alice', origin: initialOrigin,
+    key_id: pqc.signerKeyId(Buffer.from(JSON.parse(aliceRecord).public_key, 'hex')).toString('hex') });
+  await writeFile(join(alice, 'enrollment.json'), aliceRecord);
   await assert.rejects(initialize(alice, 'alice', initialOrigin), { code: 'EEXIST' });
   const { origin, stop } = await launch(t, [alice, bob]);
   for (const [directory, account] of [[alice, 'alice'], [bob, 'bob']]) {
@@ -54,14 +61,19 @@ test('enrolled devices log in over HTTP and receive isolated, revocable sessions
   assert.equal((await call('/me', 'GET')).status, 401);
   assert.equal((await challenge('unknown')).status, 401);
   assert.equal((await challenge('bob')).status, 401);
+  const startBody = JSON.stringify({ account: 'alice', key_id });
+  assert.equal((await call('/login/challenge', 'POST', null, startBody.padEnd(2049))).status, 413);
+  assert.equal((await call('/login/challenge', 'POST', null, startBody.padEnd(2048))).status, 200);
   const a = await challenge('alice');
   assert.equal(a.status, 200);
   assert.equal(a.headers.get('cache-control'), 'no-store');
   const bytes = Buffer.from(await a.arrayBuffer());
   const attempt = a.headers.get('x-login-attempt');
   await assert.rejects(signer.respondAsync(bytes, 'alice', 'https://other.example'));
-  const response = await signer.respondAsync(bytes, 'alice', origin);
+  const response = (await signer.respondAsync(bytes, 'alice', origin)).toString('utf8');
   const verify = (ticket, body) => call('/login/verify', 'POST', ticket, body);
+  assert.equal((await verify(null, 'invalid JSON')).status, 401);
+  assert.equal((await verify(attempt, response.padEnd(16385))).status, 413);
   const other = (await challenge('alice')).headers.get('x-login-attempt');
   assert.equal((await verify(other, response)).status, 401);
   assert.equal((await call('/me', 'GET', attempt)).status, 401);
@@ -70,7 +82,7 @@ test('enrolled devices log in over HTTP and receive isolated, revocable sessions
     altered.signature[index] ^= 1;
     assert.equal((await verify(attempt, JSON.stringify(altered))).status, 401);
   }
-  const submissions = await Promise.all([verify(attempt, response), verify(attempt, response)]);
+  const submissions = await Promise.all([verify(attempt, response.padEnd(16384)), verify(attempt, response.padEnd(16384))]);
   assert.deepEqual(submissions.map(r => r.status).sort(), [200, 401]);
   assert.equal((await verify(attempt, response)).status, 401);
   const grant = await submissions.find(r => r.ok).json();

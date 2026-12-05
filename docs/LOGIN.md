@@ -1,5 +1,7 @@
 # Device login · 端末ログイン · 设备登录
 
+[Login security and deployment · ログインの保護と運用 · 登录安全与部署](LOGIN-SECURITY.md)
+
 ## English
 
 The Rust HTTP service authenticates an enrolled device for a named account. The Node.js CLI signs a fresh challenge with Ed25519 and ML-DSA-65. The server checks both signatures before granting a 15-minute bearer session. The device keeps the signing seed locally.
@@ -86,9 +88,20 @@ psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 \
 - 全ホストで同じ公開オリジンを設定します。`enroll` と `revoke` は管理者用DB資格情報で実行し、HTTPサービスはアプリ用資格情報で共有登録表を参照します。登録時に出力される16進数の鍵IDを解除時に指定してください。解除すると、そのサービス・アカウント・鍵に属するチャレンジとセッションも同時に削除されます。同じ鍵を再登録した場合は新しいログインが必要です。
 - 在各主机上设置相同的公开源。`enroll` 和 `revoke` 使用管理员数据库凭据，HTTP 服务使用应用凭据逐次读取共享登记表。登记命令输出完整的十六进制密钥 ID。撤销会在同一事务中删除该受众和账户下的密钥及其挑战和会话。重新登记后需重新登录。
 
+Read the account, public origin and full key ID on the device. Verify the owner's identity and obtain these three values over a separate authenticated channel. Supply them to the operator command below. A mismatch aborts enrollment or rotation before the registry changes. The original command without `--confirm` remains available for records authenticated by an existing provisioning system.
+
+端末でアカウント・公開オリジン・完全な鍵IDを表示します。管理者は登録者の本人確認を行い、登録ファイルとは別の信頼できる経路でこの3値を取得し、下記の管理コマンドに渡します。1つでも異なる場合、登録・鍵切り替えはDB更新前に終了します。既存の配布システムで登録ファイルを認証済みの場合は従来のコマンドも利用できます。
+
+在设备上显示账户、公开源及完整密钥 ID。管理员核实持有人的身份，通过独立且经过认证的渠道取得这三项值，再传给下方管理命令。任一值不匹配，登记或轮换都会在更新数据库前终止。对于已由现有配置系统认证的登记文件，也可以使用原有命令。
+
+```sh
+node login/device.mjs fingerprint .pqc-login/device
+```
+
 ```sh
 export PQC_LOGIN_AUDIENCE='https://login.example.com'
-PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login -- enroll .pqc-login/alice.json
+PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login -- enroll .pqc-login/alice.json \
+  --confirm "$DEVICE_ACCOUNT" "$DEVICE_ORIGIN" "$DEVICE_KEY_ID"
 ```
 
 ```sh
@@ -108,11 +121,13 @@ PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login 
 
 ```sh
 node login/device.mjs init .pqc-login/device-next alice "$PQC_LOGIN_AUDIENCE"
+node login/device.mjs fingerprint .pqc-login/device-next
 ```
 
 ```sh
 PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login -- \
-  rotate alice "$OLD_KEY_ID_HEX" /path/to/verified/enrollment.json
+  rotate alice "$OLD_KEY_ID_HEX" /path/to/verified/enrollment.json \
+  --confirm "$DEVICE_ACCOUNT" "$DEVICE_ORIGIN" "$NEW_DEVICE_KEY_ID"
 ```
 
 ```sh

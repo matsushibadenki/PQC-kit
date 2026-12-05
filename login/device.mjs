@@ -46,22 +46,25 @@ async function request(origin, path, method, token, body) {
   return response;
 }
 
-export async function login(directory) {
+async function loadDevice(directory) {
   const profile = JSON.parse(await readFile(join(directory, 'profile.json'), 'utf8'));
   const origin = serviceOrigin(profile.origin);
   const seed = await readFile(join(directory, 'device.seed'));
-  let signer;
   try {
-    signer = Signer.fromSeed(seed);
+    return { account: profile.account, origin, signer: Signer.fromSeed(seed) };
   } finally {
     seed.fill(0);
   }
+}
+
+export async function login(directory) {
+  const { account, origin, signer } = await loadDevice(directory);
   const challenge = await request(origin, '/login/challenge', 'POST', null, JSON.stringify({
-    account: profile.account, key_id: [...signerKeyId(signer.publicKey)],
+    account, key_id: [...signerKeyId(signer.publicKey)],
   }));
   const attempt = challenge.headers.get('x-login-attempt');
   if (!/^[0-9a-f]{64}$/.test(attempt)) throw new Error('Invalid login attempt');
-  const response = await signer.respondAsync(Buffer.from(await challenge.arrayBuffer()), profile.account, origin);
+  const response = await signer.respondAsync(Buffer.from(await challenge.arrayBuffer()), account, origin);
   const grant = await (await request(origin, '/login/verify', 'POST', attempt, response)).json();
   if (!/^[0-9a-f]{64}$/.test(grant.access_token)) throw new Error('Invalid access token');
   return {
@@ -74,6 +77,10 @@ async function main([command, directory, account, origin, ...extra]) {
   if (command === 'init' && directory && account && origin && !extra.length) {
     await initialize(directory, account, origin);
     console.log(join(directory, 'enrollment.json'));
+  } else if (command === 'fingerprint' && directory && account === undefined) {
+    const device = await loadDevice(directory);
+    console.log(JSON.stringify({ account: device.account, origin: device.origin,
+      key_id: signerKeyId(device.signer.publicKey).toString('hex') }));
   } else if (command === 'login' && directory && !account) {
     const session = await login(directory);
     try {
@@ -89,7 +96,7 @@ async function main([command, directory, account, origin, ...extra]) {
       await session.logout();
     }
   } else {
-    throw new Error('device.mjs init DIR ACCOUNT ORIGIN | login DIR');
+    throw new Error('device.mjs init DIR ACCOUNT ORIGIN | fingerprint DIR | login DIR');
   }
 }
 

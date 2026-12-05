@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-const USAGE: &str = "usage: pqc-login enroll FILE | revoke ACCOUNT KEY_ID_HEX | rotate ACCOUNT OLD_KEY_ID_HEX NEW_FILE";
+const USAGE: &str = "usage: pqc-login enroll FILE [--confirm ACCOUNT AUDIENCE KEY_ID_HEX] | revoke ACCOUNT KEY_ID_HEX | rotate ACCOUNT OLD_KEY_ID_HEX NEW_FILE [--confirm ACCOUNT AUDIENCE KEY_ID_HEX]";
 
 struct DeviceKey {
     account: String,
@@ -17,13 +17,29 @@ struct DeviceKey {
 }
 
 impl DeviceKey {
-    fn read(path: &Path) -> Result<Self, Box<dyn Error>> {
+    fn read(
+        path: &Path,
+        audience: &str,
+        confirmation: &[OsString],
+    ) -> Result<Self, Box<dyn Error>> {
         let record = Enrollment::read(path)?;
         if !(1..=255).contains(&record.account.len()) {
             return Err("expected an account of 1 to 255 bytes".into());
         }
         let public_key = hex::decode(record.public_key)?;
         let id = pqc_kit::signer_key_id(&public_key)?;
+        match confirmation {
+            [] => {}
+            [flag, account, origin, expected] if flag == "--confirm" => {
+                if account.to_str() != Some(&record.account)
+                    || origin.to_str() != Some(audience)
+                    || key_id(expected)? != id
+                {
+                    return Err("device confirmation mismatch".into());
+                }
+            }
+            _ => return Err(USAGE.into()),
+        }
         Ok(Self {
             account: record.account,
             id,
@@ -62,8 +78,8 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     }
     let mut db = PgConnection::connect(&env::var("PQC_LOGIN_DATABASE_URL")?).await?;
     match args {
-        [cmd, path] if cmd == "enroll" => {
-            let device = DeviceKey::read(Path::new(path))?;
+        [cmd, path, confirmation @ ..] if cmd == "enroll" => {
+            let device = DeviceKey::read(Path::new(path), &audience, confirmation)?;
             sqlx::query(
                 "INSERT INTO pqc_login.enrollments AS e (audience, account, key_id, public_key)
                 VALUES ($1,$2,$3,$4) ON CONFLICT (audience, account, key_id)
@@ -91,10 +107,10 @@ pub async fn manage(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             .await?;
             tx.commit().await?;
         }
-        [cmd, account, old_key, path] if cmd == "rotate" => {
+        [cmd, account, old_key, path, confirmation @ ..] if cmd == "rotate" => {
             let account = account.to_str().ok_or("invalid account")?;
             let old_id = key_id(old_key)?;
-            let new = DeviceKey::read(Path::new(path))?;
+            let new = DeviceKey::read(Path::new(path), &audience, confirmation)?;
             if new.account != account {
                 return Err("replacement account does not match".into());
             }

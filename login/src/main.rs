@@ -5,8 +5,8 @@ mod sessions;
 use aws_lc_rs::{digest, rand};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    extract::{DefaultBodyLimit, FromRequestParts, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::IntoResponse,
     routing::{get, post},
@@ -60,6 +60,16 @@ fn bearer(headers: &HeaderMap) -> HttpResult<Id> {
         return Err(StatusCode::UNAUTHORIZED);
     }
     token_id(token)
+}
+
+struct BearerId(Id);
+
+impl<S: Send + Sync> FromRequestParts<S> for BearerId {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> HttpResult<Self> {
+        bearer(&parts.headers).map(Self)
+    }
 }
 
 struct Tickets<T>(HashMap<Id, (Instant, T)>);
@@ -120,6 +130,9 @@ struct Start {
 }
 
 async fn start(State(app): App, Json(input): Json<Start>) -> HttpResult<impl IntoResponse> {
+    if !(1..=255).contains(&input.account.len()) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     let (ticket, challenge) = match &app.sessions {
         Sessions::Postgres(db) => db.start(input).await?,
         Sessions::Memory(_) => {
@@ -160,10 +173,9 @@ struct Granted {
 
 async fn finish(
     State(app): App,
-    headers: HeaderMap,
+    BearerId(id): BearerId,
     Json(response): Json<Response>,
 ) -> HttpResult<Json<Granted>> {
-    let id = bearer(&headers)?;
     let access_token = match &app.sessions {
         Sessions::Postgres(db) => {
             let (challenge, public_key) = db.challenge(id, response.nonce).await?;
@@ -232,14 +244,12 @@ struct Identity {
     account: String,
 }
 
-async fn me(State(app): App, headers: HeaderMap) -> HttpResult<Json<Identity>> {
-    let id = bearer(&headers)?;
+async fn me(State(app): App, BearerId(id): BearerId) -> HttpResult<Json<Identity>> {
     let account = app.sessions.lookup(id).await?;
     Ok(Json(Identity { account }))
 }
 
-async fn logout(State(app): App, headers: HeaderMap) -> HttpResult<StatusCode> {
-    let id = bearer(&headers)?;
+async fn logout(State(app): App, BearerId(id): BearerId) -> HttpResult<StatusCode> {
     app.sessions.logout(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -299,11 +309,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     let app = Router::new()
-        .route("/login/challenge", post(start))
-        .route("/login/verify", post(finish))
+        .route(
+            "/login/challenge",
+            post(start).layer(DefaultBodyLimit::max(2 * 1024)),
+        )
+        .route(
+            "/login/verify",
+            post(finish).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/me", get(me))
         .route("/logout", post(logout))
-        .layer(DefaultBodyLimit::max(32 * 1024))
         .layer(middleware::from_fn(|request, next: Next| async move {
             let mut response = next.run(request).await;
             response

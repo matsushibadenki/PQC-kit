@@ -341,7 +341,7 @@ impl DeviceVerifier {
         &self,
         response: &Response,
         session: Option<&LoginSession>,
-        clock: impl FnOnce() -> Result<u64, AuthError>,
+        mut clock: impl FnMut() -> Result<u64, AuthError>,
     ) -> Result<(), AuthError> {
         let mut state = self.state()?;
         let pending = state
@@ -351,11 +351,15 @@ impl DeviceVerifier {
         if pending.session.as_ref() != session {
             return Err(AuthError::Rejected);
         }
-        if session.is_some_and(LoginSession::is_ended) {
+        let now = clock()?;
+        if pending.invalidated(now) {
             state.pending.remove(&response.nonce);
             return Err(AuthError::Rejected);
         }
         let challenge = &pending.challenge;
+        if now < challenge.issued_at {
+            return Err(AuthError::Rejected);
+        }
         let valid = state.keys.verify(
             &challenge.key_id,
             &challenge.signing_bytes()?,
@@ -395,10 +399,14 @@ mod tests {
         let barrier = Barrier::new(2);
         thread::scope(|scope| {
             let verifying = scope.spawn(|| {
+                let mut checked_at_entry = false;
                 verifier.verify_with_clock(&response, Some(&session), || {
-                    // Hold the verifier after both signatures have been checked.
-                    barrier.wait();
-                    barrier.wait();
+                    if checked_at_entry {
+                        // Hold the verifier after both signatures have been checked.
+                        barrier.wait();
+                        barrier.wait();
+                    }
+                    checked_at_entry = true;
                     Ok(challenge.issued_at)
                 })
             });
@@ -447,8 +455,9 @@ mod tests {
             );
             for delta in [0, 1] {
                 let (deadline, response) = issue();
+                let mut times = [deadline - 1, deadline + delta].into_iter();
                 assert_eq!(
-                    verifier.verify_with_clock(&response, session, || Ok(deadline + delta)),
+                    verifier.verify_with_clock(&response, session, || Ok(times.next().unwrap())),
                     Err(AuthError::Rejected)
                 );
                 // A clock correction cannot restore the expired challenge.
@@ -457,6 +466,12 @@ mod tests {
                     Err(AuthError::Rejected)
                 );
             }
+            let (deadline, response) = issue();
+            let mut times = std::iter::once(deadline);
+            assert_eq!(
+                verifier.verify_with_clock(&response, session, || Ok(times.next().unwrap())),
+                Err(AuthError::Rejected)
+            );
         }
     }
 }
