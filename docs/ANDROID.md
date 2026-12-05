@@ -62,11 +62,11 @@ Dockerを起動し、上記の手順でAPKをビルドして、専用の16 KiB�
 python3 android/test-login-approval.py --rotate emulator-5554
 ```
 
-On the API 36.1 emulator, the legacy `save` key established a working session and obtained a second, unused challenge. After rotation, the same running service returned 401 for the old key’s signed response and bearer before either expired, and refused a fresh challenge for that key. Two successive logins with the new `saveForLogin` key each required a separate system PIN confirmation and produced usable sessions. Cancelling the third prompt produced no signature or session.
+The API 36.1 emulator obtained a session and three single-use challenges with the legacy key before the first prompt. Cancelling the replacement’s `saveForLogin` prompt left the Keystore keys unchanged. The original session still worked, and the first challenge produced another usable session. Retrying with the same new seed and confirming the PIN saved the key locally. Before the operator committed `rotate`, the original session and the second challenge still worked. After commit, the remaining challenge and all three old-key sessions returned 401 before expiry. Two logins with the replacement each required a fresh PIN confirmation, and cancelling the next login produced no signature or session.
 
-API 36.1エミュレータでは、従来の `save` 鍵でセッションを取得し、別の未使用チャレンジを確保しました。切り替え後、同じサーバーは旧鍵の署名応答とセッションをそれぞれ期限前に401で拒否し、旧鍵への新規チャレンジも拒否しました。新しい `saveForLogin` 鍵での連続2回のログインには毎回OSのPIN承認が必要で、両方のセッションが利用できました。3回目の取消では署名もセッション発行もありませんでした。
+API 36.1エミュレータでは、最初の確認画面を開く前に、旧鍵でセッション1件と使い切りのチャレンジ3件を取得しました。新鍵の `saveForLogin` を取り消してもKeystoreの鍵一覧は変わらず、元のセッションを利用でき、1件目のチャレンジへの応答でもセッションを取得できました。同じ新鍵で再試行してPINを承認し、端末への保存を終えた後も、管理者が `rotate` を確定するまでは元のセッションと2件目のチャレンジを利用できました。確定後は、残りのチャレンジへの応答と旧鍵の全3セッションが期限前に401になりました。新鍵のログインでは連続2回ともPIN承認が必要で、次の取消では署名もセッション発行もありませんでした。
 
-在 API 36.1 模拟器上，旧版 `save` 密钥取得了可用会话和另一份尚未使用的挑战。轮换后，同一服务在有效期内以 401 拒绝了旧密钥的签名应答和会话，也拒绝为旧密钥签发新挑战。用新的 `saveForLogin` 密钥连续登录两次，每次都需要单独在系统界面确认 PIN，两个会话均可使用。第三次取消后没有签名，也没有签发会话。
+在 API 36.1 模拟器上，首次显示系统提示前，旧密钥已取得一个会话和三个一次性挑战。取消新密钥的 `saveForLogin` 后，Keystore 中的密钥列表保持不变，原会话仍可使用，第一个挑战的应答也成功换取了会话。以同一新种子重试并确认 PIN 后，新密钥保存到设备。在管理员提交 `rotate` 之前，原会话和第二个挑战仍可使用。提交后，剩余挑战的应答和旧密钥的全部三个会话均在到期前返回 401。使用新密钥连续登录两次，每次均需重新确认 PIN，取消下一次登录后没有签名或签发会话。
 
 ## Build and install · ビルドと導入 · 构建与接入
 

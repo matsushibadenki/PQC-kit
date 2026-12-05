@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import android.os.SystemClock;
 import android.util.Base64;
 import java.io.ByteArrayOutputStream;
@@ -13,8 +14,12 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -57,6 +62,34 @@ public final class LoginRotationCheck {
         } finally { http.disconnect(); }
     }
 
+    private static String redeem(DeviceSignerStore store, byte[] key, Reply challenge, String origin) throws Exception {
+        byte[] proof = store.respond(key, challenge.data, ACCOUNT, origin);
+        return request(origin, "/login/verify", challenge.attempt, proof, 200).json().getString("access_token");
+    }
+
+    private static void checkSession(String origin, String session) throws Exception {
+        if (!ACCOUNT.equals(request(origin, "/me", session, null, 200).json().getString("account"))) {
+            throw new AssertionError("Wrong legacy session account");
+        }
+    }
+
+    private static Set<String> wrappingKeys() throws Exception {
+        KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+        keys.load(null);
+        return new HashSet<>(Collections.list(keys.aliases()));
+    }
+
+    private static void cancelSave(Instrumentation test, DeviceSignerStore store, byte[] seed, Activity activity)
+            throws Exception {
+        LoginApprovalCheck.step(test, "cancel_enroll");
+        try {
+            store.saveForLogin(seed, activity, "Protect login key", new CancellationSignal());
+        } catch (OperationCanceledException expected) {
+            return;
+        }
+        throw new AssertionError("Cancelled save returned a replacement key");
+    }
+
     private static void awaitRotation(Instrumentation test, File committed, byte[] newPublicKey) throws Exception {
         Bundle status = new Bundle();
         status.putString("rotate_to", Base64.encodeToString(newPublicKey, Base64.NO_WRAP));
@@ -84,25 +117,38 @@ public final class LoginRotationCheck {
             byte[] start = new JSONObject().put("account", ACCOUNT).put("key_id", id)
                     .toString().getBytes(StandardCharsets.UTF_8);
             Reply first = request(origin, "/login/challenge", null, start, 200);
-            byte[] proof = store.respond(oldKey, first.data, ACCOUNT, origin);
-            String session = request(origin, "/login/verify", first.attempt, proof, 200).json().getString("access_token");
-            if (!ACCOUNT.equals(request(origin, "/me", session, null, 200).json().getString("account"))) {
-                throw new AssertionError("Wrong legacy session account");
-            }
-            Reply pending = request(origin, "/login/challenge", null, start, 200);
-            if (first.attempt.equals(pending.attempt)) throw new AssertionError("Expected a fresh ticket");
+            String session = redeem(store, oldKey, first, origin);
+            checkSession(origin, session);
+            // Each challenge can be redeemed only once. Issue all three before showing the first prompt.
+            Reply afterCancel = request(origin, "/login/challenge", null, start, 200);
+            Reply beforeCommit = request(origin, "/login/challenge", null, start, 200);
+            Reply afterCommit = request(origin, "/login/challenge", null, start, 200);
+            Set<String> previousKeys = wrappingKeys();
             byte[] newSeed = PqcKit.newSignerSeed();
+            String sessionAfterCancel;
             try {
+                replacement = PqcKit.signerPublicKey(newSeed);
+                cancelSave(test, store, newSeed, activity);
+                checkSession(origin, session);
+                sessionAfterCancel = redeem(store, oldKey, afterCancel, origin);
+                checkSession(origin, sessionAfterCancel);
+                if (!wrappingKeys().equals(previousKeys)) throw new AssertionError("Cancelled save left a wrapping key");
                 LoginApprovalCheck.step(test, "enroll");
-                replacement = store.saveForLogin(newSeed, activity, "Protect login key", new CancellationSignal());
+                byte[] saved = store.saveForLogin(newSeed, activity, "Protect login key", new CancellationSignal());
+                if (!Arrays.equals(saved, replacement)) throw new AssertionError("Retry saved a different signer");
             } finally { Arrays.fill(newSeed, (byte) 0); }
             if (Arrays.equals(oldKey, replacement)) throw new AssertionError("Expected a distinct replacement");
+            checkSession(origin, session);
+            String sessionBeforeCommit = redeem(store, oldKey, beforeCommit, origin);
+            checkSession(origin, sessionBeforeCommit);
             awaitRotation(test, committed, replacement);
 
             // Keep the old local key until the server has rejected its otherwise valid proof and bearer.
-            proof = store.respond(oldKey, pending.data, ACCOUNT, origin);
-            request(origin, "/login/verify", pending.attempt, proof, 401);
-            request(origin, "/me", session, null, 401);
+            byte[] proof = store.respond(oldKey, afterCommit.data, ACCOUNT, origin);
+            request(origin, "/login/verify", afterCommit.attempt, proof, 401);
+            for (String token : new String[]{session, sessionAfterCancel, sessionBeforeCommit}) {
+                request(origin, "/me", token, null, 401);
+            }
             request(origin, "/login/challenge", null, start, 401);
             LoginApprovalCheck.checkLogins(test, activity, origin, replacement, "approve", "approve_again", "cancel_again");
         } finally {

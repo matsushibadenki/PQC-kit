@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
 import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -142,7 +143,8 @@ public final class DeviceSignerStore {
 
     private void saveLocked(byte[] seed, String alias, PerUseApproval approval) throws IOException, GeneralSecurityException {
         File record = new File(directory, alias);
-        Key key = keyStore().getKey(alias, null);
+        KeyStore keys = keyStore();
+        Key key = keys.getKey(alias, null);
         if (key != null && approval != null) requirePerUseKey(key);
         if (record.exists()) {
             byte[] saved = decrypt(alias, key, approval);
@@ -157,7 +159,21 @@ public final class DeviceSignerStore {
         Cipher cipher = Cipher.getInstance(CIPHER);
         // A key can already exist if an earlier save stopped before publishing its record.
         cipher.init(Cipher.ENCRYPT_MODE, key == null ? newKey(alias, approval != null) : key);
-        if (approval != null) approval.authorize(cipher);
+        if (approval != null) {
+            try {
+                approval.authorize(cipher);
+            } catch (OperationCanceledException cancelled) {
+                // The record has not been published. Roll back only the key created by this save.
+                if (key == null) {
+                    try {
+                        keys.deleteEntry(alias);
+                    } catch (GeneralSecurityException cleanupFailure) {
+                        cancelled.addSuppressed(cleanupFailure);
+                    }
+                }
+                throw cancelled;
+            }
+        }
         cipher.updateAAD(alias.getBytes(StandardCharsets.US_ASCII));
         byte[] iv = cipher.getIV();
         byte[] encrypted = cipher.doFinal(seed);

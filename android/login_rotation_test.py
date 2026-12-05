@@ -49,11 +49,11 @@ class RotationRegistry:
         new_id = hashlib.sha256(pub).hexdigest()
         if len(pub) != 1984 or new_id == self.old_id:
             raise RuntimeError("Invalid replacement public key")
-        # The next two 401s must precede the original deadlines. Convert the remaining DB lifetime
+        # The old-credential 401s must precede the original deadlines. Convert the remaining DB lifetime
         # to a monotonic host deadline without depending on the emulator's wall clock.
         started = time.monotonic()
         remaining = self.sql("""
-            SELECT LEAST(a.issued_at + 120, extract(epoch FROM s.expires_at)) - extract(epoch FROM clock_timestamp())
+            SELECT min(LEAST(a.issued_at + 120, extract(epoch FROM s.expires_at))) - extract(epoch FROM clock_timestamp())
             FROM pqc_login.attempts a JOIN pqc_login.sessions s USING (audience, account, key_id);
         """)
         deadline = started + float(remaining)

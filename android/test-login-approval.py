@@ -39,7 +39,7 @@ def device(*command):
 
 def answer(step):
     # Never send the test PIN to an application window. The OS owns the credential UI.
-    title = "Protect login key" if step == "enroll" else "Approve device login"
+    title = "Protect login key" if step in ("cancel_enroll", "enroll") else "Approve device login"
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
         xml = device("exec-out", "uiautomator", "dump", "/dev/tty")
@@ -55,7 +55,7 @@ def answer(step):
         time.sleep(0.15)
     else:
         raise RuntimeError(f"Missing system credential prompt during {step}")
-    if step in ("cancel", "cancel_again"):
+    if step in ("cancel", "cancel_again", "cancel_enroll"):
         bounds = nodes[prefix + "back_button"].get("bounds")
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", bounds))
         device("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
@@ -101,10 +101,10 @@ def stop(process):
     process.wait(timeout=10)
 
 
-def check_counts(challenges, proofs, *, old_rejected=False):
-    expected = Counter({("/login/challenge", 200): challenges, ("/login/verify", 200): proofs, ("/me", 200): proofs})
-    if old_rejected:
-        expected.update({(path, 401): 1 for path in ("/login/challenge", "/login/verify", "/me")})
+def check_counts(challenges, proofs, session_reads, *, rejected_sessions=0):
+    expected = Counter({("/login/challenge", 200): challenges, ("/login/verify", 200): proofs, ("/me", 200): session_reads})
+    if rejected_sessions:
+        expected.update({("/login/challenge", 401): 1, ("/login/verify", 401): 1, ("/me", 401): rejected_sessions})
     if +counts != +expected:
         raise RuntimeError(f"Unexpected Rust HTTP counts: {counts}")
 
@@ -154,14 +154,14 @@ with ExitStack() as stack:
         lines.put(None)
 
     threading.Thread(target=read_lines, daemon=True).start()
-    expected_steps = iter(["enroll", "rotate", "approve", "approve_again", "cancel_again"] if args.rotate else
+    expected_steps = iter(["cancel_enroll", "enroll", "rotate", "approve", "approve_again", "cancel_again"] if args.rotate else
                           ["enroll", "cancel", "approve", "cancel_again"])
     result = []
     while (line := lines.get(timeout=45)) is not None:
         if line.startswith("INSTRUMENTATION_STATUS: rotate_to="):
             if not args.rotate or next(expected_steps, None) != "rotate":
                 raise RuntimeError("Unexpected rotation request")
-            check_counts(2, 1)
+            check_counts(4, 3, 5)
             old_deadline = registry.rotate(line.partition("=")[2])
             device("shell", "run-as", "org.pqckit.sample", "touch", "files/rotated-" + run_id)
             continue
@@ -177,11 +177,12 @@ with ExitStack() as stack:
             or "INSTRUMENTATION_CODE: -1" not in result or runner.wait() != 0):
         raise RuntimeError("\n".join(result))
     if args.rotate:
-        check_counts(5, 3, old_rejected=True)
+        check_counts(7, 5, 7, rejected_sessions=3)
         if relay.last_rejection >= old_deadline:
             raise RuntimeError("Old credentials could have expired before the rejection")
-        print("Legacy session, pending proof and new challenge rejected (401). "
+        print("Legacy session and pre-issued proofs worked after save cancellation and retry. "
+              "After rotation: three old sessions, pending proof and new challenge rejected (401). "
               "Replacement logins: two PIN approvals, two signatures and usable sessions; cancellation signed nothing.")
     else:
-        check_counts(3, 1)
+        check_counts(3, 1, 1)
         print("3 challenges, 1 signing call, 1 verification, 1 Rust session accepted by /me.")
