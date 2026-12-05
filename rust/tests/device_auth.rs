@@ -448,6 +448,7 @@ enum SplitUpdate {
     SeventhRetryCurrentKey,
     RetiredKeyAfterSeventhRetry,
     EighthRetryCurrentKey,
+    RetiredKeyAfterEighthRetry,
 }
 
 #[test]
@@ -629,10 +630,22 @@ fn android_retired_signer_rejected_after_seventh_current_key_retry() {
 #[test]
 #[ignore = "run android/test-emulator.py with eight --retry-current-signer sets on a 16 KiB emulator"]
 fn android_current_signer_retries_eighth_rejected_version() {
-    check_android_split_updates(updates_through_version_nine().chain([
+    check_android_split_updates(updates_through_version_ten());
+}
+
+fn updates_through_version_ten() -> impl Iterator<Item = &'static SplitUpdate> {
+    updates_through_version_nine().chain([
         &SplitUpdate::RetiredKeyAfterSeventhRetry,
         &SplitUpdate::EighthRetryCurrentKey,
-    ]));
+    ])
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with eight --reject-after-retry sets on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_eighth_current_key_retry() {
+    check_android_split_updates(
+        updates_through_version_ten().chain([&SplitUpdate::RetiredKeyAfterEighthRetry]),
+    );
 }
 
 #[test]
@@ -749,6 +762,11 @@ fn apply_android_update(update: &SplitUpdate) {
             "PQC_ANDROID_EIGHTH_RETRY_SPLITS",
             "PQC_ANDROID_AFTER_SEVENTH_RETRY_VERSION",
             None,
+        ),
+        SplitUpdate::RetiredKeyAfterEighthRetry => (
+            "PQC_ANDROID_AFTER_EIGHTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_EIGHTH_RETRY_VERSION",
+            Some("PQC_ANDROID_EIGHTH_RETRY_SPLITS"),
         ),
     };
     let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/install_splits.py");

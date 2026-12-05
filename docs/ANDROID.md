@@ -588,6 +588,32 @@ On the API 36.1 arm64 emulator with 16384-byte pages, Android rejected old-key v
 
 在页大小为 16384 字节的 API 36.1 arm64 模拟器上，Android 以 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 拒绝旧密钥签名的版本 10，并保留版本 9 的两个 APK。相同内容的版本 10 仅用新密钥签名且不附轮换证明后更新成功。设备上的版本号为 10，两个拆分 APK 的 SHA-256 均与重试包一致。Rust 用初版登记的公钥验证了第十八个新挑战的应答，并拒绝重放。
 
+### Retired-key version 11 · 旧鍵署名の第11版 · 旧密钥签名的版本 11
+
+On a fresh 16 KiB emulator, prepare the split sets through `v10-new` as above. Sign version 11 with the original app key alone. Run the test once so that every login uses the public key enrolled in version 1.
+
+新しい16 KiBエミュレータで、上の手順の `v10-new` まで分割APKを準備し、第11版を初版のアプリ署名鍵だけで署名します。以下のテストを一度実行すると、すべてのチャレンジ応答を初版で登録した公開鍵で検証できます。
+
+在新的 16 KiB 模拟器上按上文准备拆分包直到 `v10-new`，然后仅用初版的应用签名密钥签署版本 11。一次运行以下测试，所有认证均使用版本 1 登记的设备公钥。
+
+```sh
+make_splits 11 old
+(
+  set -- --splits "$work/v1" --rotate-upgrade-to "$work/v2" \
+    --reject-retired-signer "$work/v3" --retry-current-signer "$work/v3-new"
+  for version in 4 5 6 7 8 9 10; do
+    set -- "$@" --reject-after-retry "$work/v$version" --retry-current-signer "$work/v$version-new"
+  done
+  python3 android/test-emulator.py "$@" --reject-after-retry "$work/v11" "$serial"
+)
+```
+
+On the API 36.1 arm64 emulator with 16384-byte pages, Android rejected version 11 with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` for a signature mismatch. The installed versionCode remained 10 and both split APK hashes matched new-key version 10. After a force-stop, Rust verified the nineteenth fresh challenge response with the public key enrolled in version 1 and rejected its replay.
+
+ページサイズ16384バイトのAPI 36.1 arm64エミュレータで、第11版は署名不一致（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）で拒否されました。端末上のversionCodeは10のままで、両分割APKのSHA-256は新鍵署名の第10版と一致しました。強制停止後、Rustは初版で登録した公開鍵で19回目の新しいチャレンジ応答を検証し、再送を拒否しました。
+
+在页大小为 16384 字节的 API 36.1 arm64 模拟器上，Android 因签名不匹配（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）拒绝了版本 11。已安装的版本号仍为 10，两个拆分 APK 的 SHA-256 均与新密钥签名的版本 10 一致。强制停止后，Rust 用初版登记的公钥验证了第十九个新挑战的应答，并拒绝重放。
+
 ## Java API
 
 ```java

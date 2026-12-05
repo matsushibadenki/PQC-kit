@@ -29,8 +29,8 @@ parser.add_argument("--retry-current-signer", type=Path, metavar="SPLITS", actio
 parser.add_argument("--reject-after-retry", type=Path, metavar="SPLITS", action="append", default=[],
                     help="reject a higher version after the corresponding current-key retry (in version order)")
 args = parser.parse_args()
-if len(args.retry_current_signer) > 8 or len(args.reject_after_retry) > 7:
-    parser.error("at most eight current-key retries and seven subsequent retired-key attempts are supported")
+if len(args.retry_current_signer) > 8:
+    parser.error("at most eight current-key retries are supported")
 if len(args.retry_current_signer) > 1 + len(args.reject_after_retry):
     parser.error("each additional --retry-current-signer requires a corresponding --reject-after-retry")
 if len(args.reject_after_retry) > len(args.retry_current_signer):
@@ -193,7 +193,7 @@ if args.splits:
                 verify_retry(retired_ninth, retry, ninth, update_cert)
                 test = "android_current_signer_retries_seventh_rejected_version"
                 settings["PQC_ANDROID_SEVENTH_RETRY_SPLITS"] = str(retry.resolve())
-        if len(args.reject_after_retry) == 7:
+        if len(args.reject_after_retry) >= 7:
             retired_tenth = args.reject_after_retry[6]
             tenth = retired_update_version(retired_tenth, ninth, original_cert)
             test = "android_retired_signer_rejected_after_seventh_current_key_retry"
@@ -204,6 +204,12 @@ if args.splits:
                 verify_retry(retired_tenth, retry, tenth, update_cert)
                 test = "android_current_signer_retries_eighth_rejected_version"
                 settings["PQC_ANDROID_EIGHTH_RETRY_SPLITS"] = str(retry.resolve())
+        if len(args.reject_after_retry) == 8:
+            retired_eleventh = args.reject_after_retry[7]
+            eleventh = retired_update_version(retired_eleventh, tenth, original_cert)
+            test = "android_retired_signer_rejected_after_eighth_current_key_retry"
+            settings.update(PQC_ANDROID_AFTER_EIGHTH_RETRY_SPLITS=str(retired_eleventh.resolve()),
+                            PQC_ANDROID_AFTER_EIGHTH_RETRY_VERSION=str(eleventh))
         print(f"Testing versionCode {before} -> {after}, app signer SHA-256 "
               f"{original_cert} -> {update_cert}", flush=True)
         install_splits(args.splits, adb, before)
