@@ -32,11 +32,11 @@ dependencies { implementation files('libs/library-release.aar') }
 
 ## CI build · CIビルド · CI 构建
 
-The Android workflow runs for pull requests and pushes to `main` that change the Android package, Rust core, workspace dependencies or shared fixtures. It builds the release AAR, then checks that the Java sample APK contains the same arm64 JNI library and that the instrumentation APK contains the seven fixtures in their original form. A successful run provides the AAR as the `pqc-android-arm64-v8a` artifact.
+The Android workflow runs for pull requests and pushes to `main` that change the Android package, Rust core, workspace dependencies or shared fixtures. It builds the release AAR, then checks that the Java sample APK contains the same arm64 JNI library and that the instrumentation APK contains the seven fixtures in their original form. A successful run provides the AAR as `pqc-android-arm64-v8a-<attempt>`, with the attempt number distinguishing reruns.
 
-Androidパッケージ、Rustコア、ワークスペースの依存定義、共通テストデータを変更するPRと `main` へのpushでCIが動きます。リリースAARを生成し、JavaサンプルAPK内のarm64 JNIライブラリがAAR内のものと一致すること、テストAPK内の固定データ7件が原本と一致することを確認します。成功した実行から `pqc-android-arm64-v8a` という名前でAARを取得できます。
+Androidパッケージ、Rustコア、ワークスペースの依存定義、共通テストデータを変更するPRと `main` へのpushでCIが動きます。リリースAARを生成し、JavaサンプルAPK内のarm64 JNIライブラリがAAR内のものと一致すること、テストAPK内の固定データ7件が原本と一致することを確認します。成功した実行から 実行回数を末尾に付けた `pqc-android-arm64-v8a-<attempt>` という名前でAARを取得できます。
 
-修改 Android 包、Rust 核心、工作区依赖定义或共享测试数据的拉取请求和推送到 `main` 的提交会触发 CI。工作流构建发行版 AAR，核对 Java 示例 APK 中的 arm64 JNI 库与 AAR 一致，并逐字节比对测试 APK 中的七个固定测试文件。成功后可下载名为 `pqc-android-arm64-v8a` 的 AAR 构建产物。
+修改 Android 包、Rust 核心、工作区依赖定义或共享测试数据的拉取请求和推送到 `main` 的提交会触发 CI。工作流构建发行版 AAR，核对 Java 示例 APK 中的 arm64 JNI 库与 AAR 一致，并逐字节比对测试 APK 中的七个固定测试文件。成功后可下载名为 `pqc-android-arm64-v8a-<attempt>` 的 AAR 构建产物，末尾的运行次数可区分重跑结果。
 
 ```sh
 ./android/gradlew -p android --no-daemon :library:assembleRelease :sample:assembleDebug :sample:assembleDebugAndroidTest
