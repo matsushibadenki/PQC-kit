@@ -442,6 +442,12 @@ enum SplitUpdate {
     FourthRetryCurrentKey,
     RetiredKeyAfterFourthRetry,
     FifthRetryCurrentKey,
+    RetiredKeyAfterFifthRetry,
+    SixthRetryCurrentKey,
+    RetiredKeyAfterSixthRetry,
+    SeventhRetryCurrentKey,
+    RetiredKeyAfterSeventhRetry,
+    EighthRetryCurrentKey,
 }
 
 #[test]
@@ -560,9 +566,72 @@ fn android_retired_signer_rejected_after_fourth_current_key_retry() {
 #[test]
 #[ignore = "run android/test-emulator.py with five --retry-current-signer sets on a 16 KiB emulator"]
 fn android_current_signer_retries_fifth_rejected_version() {
-    check_android_split_updates(UPDATES_THROUGH_VERSION_SIX.iter().chain([
+    check_android_split_updates(updates_through_version_seven());
+}
+
+fn updates_through_version_seven() -> impl Iterator<Item = &'static SplitUpdate> {
+    UPDATES_THROUGH_VERSION_SIX.iter().chain([
         &SplitUpdate::RetiredKeyAfterFourthRetry,
         &SplitUpdate::FifthRetryCurrentKey,
+    ])
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with five --reject-after-retry sets on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_fifth_current_key_retry() {
+    check_android_split_updates(
+        updates_through_version_seven().chain([&SplitUpdate::RetiredKeyAfterFifthRetry]),
+    );
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with six --retry-current-signer sets on a 16 KiB emulator"]
+fn android_current_signer_retries_sixth_rejected_version() {
+    check_android_split_updates(updates_through_version_eight());
+}
+
+fn updates_through_version_eight() -> impl Iterator<Item = &'static SplitUpdate> {
+    updates_through_version_seven().chain([
+        &SplitUpdate::RetiredKeyAfterFifthRetry,
+        &SplitUpdate::SixthRetryCurrentKey,
+    ])
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with six --reject-after-retry sets on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_sixth_current_key_retry() {
+    check_android_split_updates(
+        updates_through_version_eight().chain([&SplitUpdate::RetiredKeyAfterSixthRetry]),
+    );
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with seven --retry-current-signer sets on a 16 KiB emulator"]
+fn android_current_signer_retries_seventh_rejected_version() {
+    check_android_split_updates(updates_through_version_nine());
+}
+
+fn updates_through_version_nine() -> impl Iterator<Item = &'static SplitUpdate> {
+    updates_through_version_eight().chain([
+        &SplitUpdate::RetiredKeyAfterSixthRetry,
+        &SplitUpdate::SeventhRetryCurrentKey,
+    ])
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with seven --reject-after-retry sets on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_seventh_current_key_retry() {
+    check_android_split_updates(
+        updates_through_version_nine().chain([&SplitUpdate::RetiredKeyAfterSeventhRetry]),
+    );
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with eight --retry-current-signer sets on a 16 KiB emulator"]
+fn android_current_signer_retries_eighth_rejected_version() {
+    check_android_split_updates(updates_through_version_nine().chain([
+        &SplitUpdate::RetiredKeyAfterSeventhRetry,
+        &SplitUpdate::EighthRetryCurrentKey,
     ]));
 }
 
@@ -649,6 +718,36 @@ fn apply_android_update(update: &SplitUpdate) {
         SplitUpdate::FifthRetryCurrentKey => (
             "PQC_ANDROID_FIFTH_RETRY_SPLITS",
             "PQC_ANDROID_AFTER_FOURTH_RETRY_VERSION",
+            None,
+        ),
+        SplitUpdate::RetiredKeyAfterFifthRetry => (
+            "PQC_ANDROID_AFTER_FIFTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_FIFTH_RETRY_VERSION",
+            Some("PQC_ANDROID_FIFTH_RETRY_SPLITS"),
+        ),
+        SplitUpdate::SixthRetryCurrentKey => (
+            "PQC_ANDROID_SIXTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_FIFTH_RETRY_VERSION",
+            None,
+        ),
+        SplitUpdate::RetiredKeyAfterSixthRetry => (
+            "PQC_ANDROID_AFTER_SIXTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_SIXTH_RETRY_VERSION",
+            Some("PQC_ANDROID_SIXTH_RETRY_SPLITS"),
+        ),
+        SplitUpdate::SeventhRetryCurrentKey => (
+            "PQC_ANDROID_SEVENTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_SIXTH_RETRY_VERSION",
+            None,
+        ),
+        SplitUpdate::RetiredKeyAfterSeventhRetry => (
+            "PQC_ANDROID_AFTER_SEVENTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_SEVENTH_RETRY_VERSION",
+            Some("PQC_ANDROID_SEVENTH_RETRY_SPLITS"),
+        ),
+        SplitUpdate::EighthRetryCurrentKey => (
+            "PQC_ANDROID_EIGHTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_SEVENTH_RETRY_VERSION",
             None,
         ),
     };

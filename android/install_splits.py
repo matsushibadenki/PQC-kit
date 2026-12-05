@@ -40,7 +40,7 @@ def verify_same_split_payloads(first, retry):
     print(f"Verified identical application contents in {len(names)} re-signed APKs", flush=True)
 
 
-def split_identity(directory, device_api=None, previous_signer=None, require_no_rollback=False):
+def split_identity(directory, device_api=None, previous_signer=None, require_no_rollback=False, *, require_no_lineage=False):
     apks = sorted(directory.glob("*.apk"))
     if directory / "base-master.apk" not in apks:
         raise SystemExit(f"Missing base-master.apk in {directory}")
@@ -57,9 +57,15 @@ def split_identity(directory, device_api=None, previous_signer=None, require_no_
         if len(certs) != 1:
             raise SystemExit(f"Expected exactly one verified app signer in {apk}")
         current = certs[0].lower()
-        if previous_signer is not None:
+        if previous_signer is not None or require_no_lineage:
             lineage = subprocess.run([signer, "lineage", "--in", apk, "--print-certs"],
                                      capture_output=True, text=True)
+        if require_no_lineage:
+            # Build Tools 35 reports this specific diagnostic for a verified standalone APK.
+            diagnostic = (lineage.stdout + lineage.stderr).strip()
+            if lineage.returncode != 1 or diagnostic != "The provided APK does not contain a valid lineage.":
+                raise SystemExit(f"Could not confirm the absence of a signing lineage in {apk}: {diagnostic}")
+        if previous_signer is not None:
             if lineage.returncode != 0:
                 raise SystemExit(f"Could not verify the signing lineage embedded in {apk}: {lineage.stderr.strip()}")
             history = re.findall(r"^signer #\d+ in lineage certificate sha-256 digest: ([0-9a-f]{64})$",
