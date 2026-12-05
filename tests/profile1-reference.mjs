@@ -17,11 +17,14 @@ const kat = JSON.parse(input)[0]; // X-Wing 0.1.1, first upstream known-answer v
 const hex = value => Buffer.from(value, 'hex');
 const plaintext = Buffer.concat([hex('00ff80'), Buffer.from('PQC · 鍵 · 密钥')]);
 const nonce = hex('000102030405060708090a0b');
-const header = Buffer.concat([hex('505143450101'), sha256(hex(kat.pk)), hex(kat.ct), nonce]);
-const key = hkdfSync('sha384', hex(kat.ss), header, 'PQC-Kit/envelope/key', 32);
-const cipher = createCipheriv('aes-256-gcm', key, nonce);
-cipher.setAAD(header);
-const envelope = Buffer.concat([header, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+function envelopeForSuite(suite) {
+  const header = Buffer.concat([hex('5051434501'), Buffer.from([suite]), sha256(hex(kat.pk)), hex(kat.ct), nonce]);
+  const key = hkdfSync('sha384', hex(kat.ss), header, 'PQC-Kit/envelope/key', 32);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(header);
+  return Buffer.concat([header, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+}
+const envelope = envelopeForSuite(0x01);
 
 // All seeds and randomness in this directory are public test inputs.
 const signerSeed = Buffer.from(Array.from({ length: 64 }, (_, i) => i));
@@ -50,13 +53,14 @@ try {
   const fixtures = new URL('../swift/Tests/PQCKitTests/Profile1/', import.meta.url);
   for (const [name, data] of Object.entries({
     'recipient.seed': hex(kat.sk), 'recipient.pub': hex(kat.pk), 'signer.seed': signerSeed,
-    'signer.pub': signerPublic, 'plaintext.bin': plaintext, 'envelope.bin': envelope, 'signature.bin': signature
+    'signer.pub': signerPublic, 'plaintext.bin': plaintext, 'envelope.bin': envelope, 'signature.bin': signature,
+    '../XWing/unsupported-suite.bin': envelopeForSuite(0xff)
   })) {
     const target = new URL(name, fixtures);
     if (mode === '--write') writeFileSync(target, data);
     else assert.ok(readFileSync(target).equals(data), 'Fixture mismatch: ' + name);
   }
-  console.log(mode === '--write' ? 'Wrote Profile 1 fixtures.' : 'All seven Profile 1 fixtures match.');
+  console.log(mode === '--write' ? 'Wrote fixtures.' : 'Profile 1 fixtures and unsupported suite control match.');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

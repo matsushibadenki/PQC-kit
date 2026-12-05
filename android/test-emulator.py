@@ -24,13 +24,17 @@ update.add_argument("--rotate-upgrade-to", type=Path, metavar="SPLITS",
                     help="update with proof of signing-key rotation and authenticate with the original enrollment")
 parser.add_argument("--reject-retired-signer", type=Path, metavar="SPLITS",
                     help="after --rotate-upgrade-to, attempt a higher version signed by the retired key alone")
-parser.add_argument("--retry-current-signer", type=Path, metavar="SPLITS",
-                    help="after --reject-retired-signer, install the same release signed by the current key")
-parser.add_argument("--reject-after-retry", type=Path, metavar="SPLITS",
-                    help="after --retry-current-signer, reject a newer release signed by the retired key")
+parser.add_argument("--retry-current-signer", type=Path, metavar="SPLITS", action="append", default=[],
+                    help="retry each rejected release with the current key, in version order")
+parser.add_argument("--reject-after-retry", type=Path, metavar="SPLITS", action="append", default=[],
+                    help="reject a higher version after the corresponding current-key retry (in version order)")
 args = parser.parse_args()
-if args.reject_after_retry and not args.retry_current_signer:
-    parser.error("--reject-after-retry requires --retry-current-signer")
+if len(args.retry_current_signer) > 5 or len(args.reject_after_retry) > 4:
+    parser.error("at most five current-key retries and four subsequent retired-key attempts are supported")
+if len(args.retry_current_signer) > 1 + len(args.reject_after_retry):
+    parser.error("each additional --retry-current-signer requires a corresponding --reject-after-retry")
+if len(args.reject_after_retry) > len(args.retry_current_signer):
+    parser.error("each --reject-after-retry requires a corresponding --retry-current-signer")
 if args.retry_current_signer and not args.reject_retired_signer:
     parser.error("--retry-current-signer requires --reject-retired-signer")
 if args.reject_retired_signer and not args.rotate_upgrade_to:
@@ -85,6 +89,14 @@ def retired_update_version(directory, installed_version, original_cert):
     return version
 
 
+def verify_retry(rejected, retry, rejected_version, current_cert):
+    version, cert = split_identity(retry, device_api)
+    if version != rejected_version or cert != current_cert:
+        raise SystemExit("Retry requires the rejected versionCode and the rotated app signer")
+    verify_same_split_payloads(rejected, retry)
+    print(f"Verified retry for versionCode {version} with app signer SHA-256 {cert}", flush=True)
+
+
 if args.splits:
     if candidate:
         before, original_cert = split_identity(args.splits, device_api)
@@ -111,17 +123,54 @@ if args.splits:
             settings.update(PQC_ANDROID_RETIRED_SPLITS=str(args.reject_retired_signer.resolve()),
                             PQC_ANDROID_RETIRED_VERSION=str(third))
         if args.retry_current_signer:
-            retry_version, cert = split_identity(args.retry_current_signer, device_api)
-            if retry_version != third or cert != update_cert:
-                raise SystemExit("Retry requires the rejected versionCode and the rotated app signer")
-            verify_same_split_payloads(args.reject_retired_signer, args.retry_current_signer)
+            retry = args.retry_current_signer[0]
+            verify_retry(args.reject_retired_signer, retry, third, update_cert)
             test = "android_current_signer_retries_rejected_version"
-            settings["PQC_ANDROID_RETRY_SPLITS"] = str(args.retry_current_signer.resolve())
+            settings["PQC_ANDROID_RETRY_SPLITS"] = str(retry.resolve())
         if args.reject_after_retry:
-            fourth = retired_update_version(args.reject_after_retry, retry_version, original_cert)
+            retired_fourth = args.reject_after_retry[0]
+            fourth = retired_update_version(retired_fourth, third, original_cert)
             test = "android_retired_signer_rejected_after_current_signer_retry"
-            settings.update(PQC_ANDROID_AFTER_RETRY_SPLITS=str(args.reject_after_retry.resolve()),
+            settings.update(PQC_ANDROID_AFTER_RETRY_SPLITS=str(retired_fourth.resolve()),
                             PQC_ANDROID_AFTER_RETRY_VERSION=str(fourth))
+            if len(args.retry_current_signer) >= 2:
+                retry = args.retry_current_signer[1]
+                verify_retry(retired_fourth, retry, fourth, update_cert)
+                test = "android_current_signer_retries_both_rejected_versions"
+                settings["PQC_ANDROID_SECOND_RETRY_SPLITS"] = str(retry.resolve())
+        if len(args.reject_after_retry) >= 2:
+            retired_fifth = args.reject_after_retry[1]
+            fifth = retired_update_version(retired_fifth, fourth, original_cert)
+            test = "android_retired_signer_rejected_after_second_current_key_retry"
+            settings.update(PQC_ANDROID_AFTER_SECOND_RETRY_SPLITS=str(retired_fifth.resolve()),
+                            PQC_ANDROID_AFTER_SECOND_RETRY_VERSION=str(fifth))
+            if len(args.retry_current_signer) >= 3:
+                retry = args.retry_current_signer[2]
+                verify_retry(retired_fifth, retry, fifth, update_cert)
+                test = "android_current_signer_retries_third_rejected_version"
+                settings["PQC_ANDROID_THIRD_RETRY_SPLITS"] = str(retry.resolve())
+        if len(args.reject_after_retry) >= 3:
+            retired_sixth = args.reject_after_retry[2]
+            sixth = retired_update_version(retired_sixth, fifth, original_cert)
+            test = "android_retired_signer_rejected_after_third_current_key_retry"
+            settings.update(PQC_ANDROID_AFTER_THIRD_RETRY_SPLITS=str(retired_sixth.resolve()),
+                            PQC_ANDROID_AFTER_THIRD_RETRY_VERSION=str(sixth))
+            if len(args.retry_current_signer) >= 4:
+                retry = args.retry_current_signer[3]
+                verify_retry(retired_sixth, retry, sixth, update_cert)
+                test = "android_current_signer_retries_fourth_rejected_version"
+                settings["PQC_ANDROID_FOURTH_RETRY_SPLITS"] = str(retry.resolve())
+        if len(args.reject_after_retry) == 4:
+            retired_seventh = args.reject_after_retry[3]
+            seventh = retired_update_version(retired_seventh, sixth, original_cert)
+            test = "android_retired_signer_rejected_after_fourth_current_key_retry"
+            settings.update(PQC_ANDROID_AFTER_FOURTH_RETRY_SPLITS=str(retired_seventh.resolve()),
+                            PQC_ANDROID_AFTER_FOURTH_RETRY_VERSION=str(seventh))
+            if len(args.retry_current_signer) == 5:
+                retry = args.retry_current_signer[4]
+                verify_retry(retired_seventh, retry, seventh, update_cert)
+                test = "android_current_signer_retries_fifth_rejected_version"
+                settings["PQC_ANDROID_FIFTH_RETRY_SPLITS"] = str(retry.resolve())
         print(f"Testing versionCode {before} -> {after}, app signer SHA-256 "
               f"{original_cert} -> {update_cert}", flush=True)
         install_splits(args.splits, adb, before)

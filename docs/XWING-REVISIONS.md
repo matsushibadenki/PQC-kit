@@ -16,6 +16,14 @@
 | 07 → 08 | The construction clarifies how random inputs feed the deterministic functions. | 鍵生成とカプセル化で、決定的関数に渡す乱数の関係を明記。 | 明确了密钥生成、封装时随机输入与确定性函数的关系。 |
 | 08 → 11 | The X-Wing Construction section and the three vectors agree across 08, 09, 10 and 11. | 08・09・10・11の構成手順と3組の既知解は一致。 | 08、09、10、11 四版的 X-Wing 构造步骤及三组已知答案一致。 |
 
+## Suite assignment · 方式IDの割り当て · 方案标识符分配
+
+On 2026-12-05 the IETF listed draft 11 as the latest revision. Reviewing the construction changes above and comparing all six revisions against the frozen vectors yielded one assignment for PQCE version 1, suite `0x01`. If a future review finds an incompatible change to key encoding, encapsulation or shared-secret derivation, assign an unused suite byte before emitting the new format. Keep the `0x01` decoder and its archived fixture. The independent generator also builds a negative control using the unassigned byte `0xff`, deriving the key and GCM tag over that header. Both the recipient and the keyring must reject it.
+
+2026年12月5日時点でIETFに掲載された最新版は草案11です。上表の構成手順の変更と全6版の既知解を確認し、PQCEバージョン1には方式ID `0x01` のみを割り当てます。将来のレビューで鍵の符号化、カプセル化、共有秘密の導出に非互換な変更があれば、新形式の出力前に未使用のIDを割り当て、旧暗号文用の `0x01` デコーダーと固定データを維持します。独立生成器は未割り当ての `0xff` を含むヘッダーで鍵とGCMタグを計算した拒否検証用の暗号文も生成します。受信鍵とキーリングの両方で拒否を確認できます。
+
+截至2026年12月5日，IETF 公布的最新版本为草案 11。审查上表的构造变化并比对全部六版的已知答案后，PQCE 版本 1 仅分配方案标识符 `0x01`。后续审查若发现密钥编码、封装或共享密钥派生存在不兼容变更，应在输出新格式前分配未使用的标识符，并保留 `0x01` 的解码器及历史密文样本。独立生成器还使用含未分配标识符 `0xff` 的标头派生密钥并计算 GCM 标签，以验证接收密钥和密钥环均拒绝此密文。
+
 ## Reproduce · 再検証 · 复现
 
 Rust checks key reconstruction, deterministic encapsulation and decapsulation against all three vectors. Swift checks key reconstruction and decapsulation with CryptoKit. Node.js and Tauri 2 use the tested Rust core. The corpus is the exact [x-wing 0.1.1 test file](https://docs.rs/crate/x-wing/0.1.1/source/tests/test-vectors.json).
@@ -25,8 +33,8 @@ Rustでは3組すべてで鍵の復元、固定乱数によるカプセル化、
 Rust 对三组样例验证密钥恢复、确定性封装和解封装。Swift 使用 CryptoKit 验证密钥恢复与解封装。Node.js 和 Tauri 2 共用已测试的 Rust 实现。
 
 ```sh
-cargo test --locked -p pqc-kit --test xwing_vectors
-swift test --package-path swift --filter XWingVectorTests
+cargo test --locked -p pqc-kit --test xwing_vectors --test frozen_profile
+swift test --package-path swift --filter 'XWingVectorTests|FrozenProfileTests'
 node tests/profile1-reference.mjs swift/Tests/PQCKitTests/XWing/test-vectors.json
 ```
 

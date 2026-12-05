@@ -30,6 +30,10 @@ final class FrozenProfileTests: XCTestCase {
 
         let current = try Recipient()
         let ring = RecipientKeyring(current: current, previous: [old, old])
+        let unsupportedURL = try XCTUnwrap(Bundle.module.url(forResource: "unsupported-suite", withExtension: "bin", subdirectory: "XWing"))
+        let unsupported = try Data(contentsOf: unsupportedURL)
+        XCTAssertThrowsError(try old.open(unsupported))
+        XCTAssertThrowsError(try ring.open(unsupported))
         XCTAssertEqual(ring.publicKey, current.publicKey)
         // Data sliced from a larger transport frame can have a nonzero startIndex.
         let framed = Data([0xaa, 0xbb]) + envelope

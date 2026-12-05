@@ -41,7 +41,10 @@ fn frozen_profile_survives_recipient_rotation() {
     );
     let current = Recipient::generate().unwrap();
     let retired = RecipientKeyring::new(current.clone(), []);
+    let unsupported = include_bytes!("../swift/Tests/PQCKitTests/XWing/unsupported-suite.bin");
+    assert_eq!(old.open(unsupported), Err(Error::InvalidEnvelope));
     let ring = RecipientKeyring::new(current.clone(), [old.clone(), old]);
+    assert_eq!(ring.open(unsupported), Err(Error::InvalidEnvelope));
     assert_eq!(ring.public_key(), current.public_key());
     assert_eq!(
         ring.open(&seal(&ring.public_key(), b"new").unwrap())

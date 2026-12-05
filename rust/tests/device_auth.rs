@@ -435,6 +435,13 @@ enum SplitUpdate {
     RetiredKey,
     RetryCurrentKey,
     RetiredKeyAfterRetry,
+    SecondRetryCurrentKey,
+    RetiredKeyAfterSecondRetry,
+    ThirdRetryCurrentKey,
+    RetiredKeyAfterThirdRetry,
+    FourthRetryCurrentKey,
+    RetiredKeyAfterFourthRetry,
+    FifthRetryCurrentKey,
 }
 
 #[test]
@@ -474,6 +481,89 @@ fn android_retired_signer_rejected_after_current_signer_retry() {
         SplitUpdate::RetryCurrentKey,
         SplitUpdate::RetiredKeyAfterRetry,
     ]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with two --retry-current-signer sets on a 16 KiB emulator"]
+fn android_current_signer_retries_both_rejected_versions() {
+    check_android_split_updates(&[
+        SplitUpdate::Rotate,
+        SplitUpdate::RetiredKey,
+        SplitUpdate::RetryCurrentKey,
+        SplitUpdate::RetiredKeyAfterRetry,
+        SplitUpdate::SecondRetryCurrentKey,
+    ]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with two --reject-after-retry sets on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_second_current_key_retry() {
+    check_android_split_updates(&[
+        SplitUpdate::Rotate,
+        SplitUpdate::RetiredKey,
+        SplitUpdate::RetryCurrentKey,
+        SplitUpdate::RetiredKeyAfterRetry,
+        SplitUpdate::SecondRetryCurrentKey,
+        SplitUpdate::RetiredKeyAfterSecondRetry,
+    ]);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with three --retry-current-signer sets on a 16 KiB emulator"]
+fn android_current_signer_retries_third_rejected_version() {
+    check_android_split_updates(&[
+        SplitUpdate::Rotate,
+        SplitUpdate::RetiredKey,
+        SplitUpdate::RetryCurrentKey,
+        SplitUpdate::RetiredKeyAfterRetry,
+        SplitUpdate::SecondRetryCurrentKey,
+        SplitUpdate::RetiredKeyAfterSecondRetry,
+        SplitUpdate::ThirdRetryCurrentKey,
+    ]);
+}
+
+const UPDATES_THROUGH_VERSION_SIX: &[SplitUpdate] = &[
+    SplitUpdate::Rotate,
+    SplitUpdate::RetiredKey,
+    SplitUpdate::RetryCurrentKey,
+    SplitUpdate::RetiredKeyAfterRetry,
+    SplitUpdate::SecondRetryCurrentKey,
+    SplitUpdate::RetiredKeyAfterSecondRetry,
+    SplitUpdate::ThirdRetryCurrentKey,
+    SplitUpdate::RetiredKeyAfterThirdRetry,
+    SplitUpdate::FourthRetryCurrentKey,
+];
+
+#[test]
+#[ignore = "run android/test-emulator.py with three --reject-after-retry sets on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_third_current_key_retry() {
+    let (_, through_rejection) = UPDATES_THROUGH_VERSION_SIX.split_last().unwrap();
+    check_android_split_updates(through_rejection);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with four --retry-current-signer sets on a 16 KiB emulator"]
+fn android_current_signer_retries_fourth_rejected_version() {
+    check_android_split_updates(UPDATES_THROUGH_VERSION_SIX);
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with four --reject-after-retry sets on a 16 KiB emulator"]
+fn android_retired_signer_rejected_after_fourth_current_key_retry() {
+    check_android_split_updates(
+        UPDATES_THROUGH_VERSION_SIX
+            .iter()
+            .chain([&SplitUpdate::RetiredKeyAfterFourthRetry]),
+    );
+}
+
+#[test]
+#[ignore = "run android/test-emulator.py with five --retry-current-signer sets on a 16 KiB emulator"]
+fn android_current_signer_retries_fifth_rejected_version() {
+    check_android_split_updates(UPDATES_THROUGH_VERSION_SIX.iter().chain([
+        &SplitUpdate::RetiredKeyAfterFourthRetry,
+        &SplitUpdate::FifthRetryCurrentKey,
+    ]));
 }
 
 #[test]
@@ -526,6 +616,41 @@ fn apply_android_update(update: &SplitUpdate) {
             "PQC_ANDROID_AFTER_RETRY_VERSION",
             Some("PQC_ANDROID_RETRY_SPLITS"),
         ),
+        SplitUpdate::SecondRetryCurrentKey => (
+            "PQC_ANDROID_SECOND_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_RETRY_VERSION",
+            None,
+        ),
+        SplitUpdate::RetiredKeyAfterSecondRetry => (
+            "PQC_ANDROID_AFTER_SECOND_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_SECOND_RETRY_VERSION",
+            Some("PQC_ANDROID_SECOND_RETRY_SPLITS"),
+        ),
+        SplitUpdate::ThirdRetryCurrentKey => (
+            "PQC_ANDROID_THIRD_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_SECOND_RETRY_VERSION",
+            None,
+        ),
+        SplitUpdate::RetiredKeyAfterThirdRetry => (
+            "PQC_ANDROID_AFTER_THIRD_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_THIRD_RETRY_VERSION",
+            Some("PQC_ANDROID_THIRD_RETRY_SPLITS"),
+        ),
+        SplitUpdate::FourthRetryCurrentKey => (
+            "PQC_ANDROID_FOURTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_THIRD_RETRY_VERSION",
+            None,
+        ),
+        SplitUpdate::RetiredKeyAfterFourthRetry => (
+            "PQC_ANDROID_AFTER_FOURTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_FOURTH_RETRY_VERSION",
+            Some("PQC_ANDROID_FOURTH_RETRY_SPLITS"),
+        ),
+        SplitUpdate::FifthRetryCurrentKey => (
+            "PQC_ANDROID_FIFTH_RETRY_SPLITS",
+            "PQC_ANDROID_AFTER_FOURTH_RETRY_VERSION",
+            None,
+        ),
     };
     let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/install_splits.py");
     let mut install = Command::new(env::var_os("PQC_ANDROID_PYTHON").unwrap());
@@ -546,7 +671,7 @@ fn apply_android_update(update: &SplitUpdate) {
     }
 }
 
-fn check_android_split_updates(updates: &[SplitUpdate]) {
+fn check_android_split_updates<'a>(updates: impl IntoIterator<Item = &'a SplitUpdate>) {
     let report = android_instrument(MINIFIED_COMPONENT, &[("action", "enroll")]);
     let public_key = android_result(&report, "publicKey");
     let key_id = signer_key_id(&public_key).unwrap();
