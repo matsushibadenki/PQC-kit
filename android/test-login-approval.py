@@ -16,7 +16,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from login_rotation_test import RotationRegistry
 
@@ -24,7 +24,10 @@ root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("serial", help="disposable emulator serial")
 parser.add_argument("--rotate", action="store_true", help="rotate a legacy enrollment on a 16 KiB emulator with PostgreSQL")
+parser.add_argument("--reboot", action="store_true", help="with --rotate, reboot Android after rollback and unlock with the test PIN")
 args = parser.parse_args()
+if args.reboot and not args.rotate:
+    parser.error("--reboot requires --rotate")
 if not re.fullmatch(r"emulator-\d+", args.serial):
     parser.error("select a disposable Android emulator")
 pin = os.environ.get("PQC_TEST_AVD_PIN", "2468")
@@ -47,21 +50,26 @@ def saved_signer_digest(key_id):
     return digest
 
 
+def system_ui_nodes():
+    xml = device("exec-out", "uiautomator", "dump", "/dev/tty")
+    start, end = xml.find("<hierarchy"), xml.find("</hierarchy>")
+    if start < 0 or end <= start:
+        return {}
+    return {node.get("resource-id"): node for node in ET.fromstring(xml[start:end + 12]).iter("node")
+            if node.get("package") == "com.android.systemui"}
+
+
 def answer(step):
     # Never send the test PIN to an application window. The OS owns the credential UI.
     title = "Protect login key" if step in ("cancel_enroll", "enroll") else "Approve device login"
     deadline = time.monotonic() + 25
+    prefix = "com.android.systemui:id/"
     while time.monotonic() < deadline:
-        xml = device("exec-out", "uiautomator", "dump", "/dev/tty")
-        start, end = xml.find("<hierarchy"), xml.find("</hierarchy>")
-        if start >= 0 and end > start:
-            nodes = {n.get("resource-id"): n for n in ET.fromstring(xml[start:end + 12]).iter("node")
-                     if n.get("package") == "com.android.systemui"}
-            prefix = "com.android.systemui:id/"
-            label = nodes.get(prefix + "title")
-            if (label is not None and label.get("text") == title and prefix + "lockPassword" in nodes
-                    and prefix + "back_button" in nodes):
-                break
+        nodes = system_ui_nodes()
+        label = nodes.get(prefix + "title")
+        if (label is not None and label.get("text") == title and prefix + "lockPassword" in nodes
+                and prefix + "back_button" in nodes):
+            break
         time.sleep(0.15)
     else:
         raise RuntimeError(f"Missing system credential prompt during {step}")
@@ -72,6 +80,53 @@ def answer(step):
     else:
         device("shell", "input", "text", pin)
         device("shell", "input", "keyevent", "ENTER")
+
+
+def reboot_and_unlock(port):
+    boot_id_path = "/proc/sys/kernel/random/boot_id"
+    previous = UUID(device("shell", "cat", boot_id_path))
+    device("reboot")
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            boot = subprocess.run(adb + ["shell", f"getprop sys.boot_completed && cat {boot_id_path}"],
+                                  capture_output=True, text=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            continue
+        fields = boot.stdout.split()
+        if boot.returncode == 0 and len(fields) == 2 and fields[0] == "1":
+            current = UUID(fields[1])
+            if current != previous:
+                break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("Android did not complete a new kernel boot")
+    if device("shell", "getconf", "PAGE_SIZE") != "16384":
+        raise RuntimeError("Expected 16 KiB pages after reboot")
+    user_state = ("shell", "am", "get-started-user-state", "0")
+    if device(*user_state) != "RUNNING_LOCKED":
+        raise RuntimeError("Expected user 0 to require first unlock")
+    device("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    device("shell", "wm", "dismiss-keyguard")
+    while time.monotonic() < deadline:
+        nodes = system_ui_nodes()
+        if {"com.android.systemui:id/keyguard_pin_view", "com.android.systemui:id/pinEntry"} <= nodes.keys():
+            break
+        time.sleep(0.2)
+    else:
+        raise RuntimeError("Missing system lock-screen PIN entry")
+    device("shell", "input", "text", pin)
+    device("shell", "input", "keyevent", "ENTER")
+    while device(*user_state) != "RUNNING_UNLOCKED":
+        if time.monotonic() >= deadline:
+            raise RuntimeError("User storage did not unlock")
+        time.sleep(0.2)
+    # adb reverse is transport-local. Keep the original audience, Rust process and database.
+    endpoint = f"tcp:{port}"
+    mappings = [line.split()[-2:] for line in device("reverse", "--list").splitlines()]
+    if [endpoint, endpoint] not in mappings:
+        device("reverse", "--no-rebind", endpoint, endpoint)
+    print(f"Android boot ID {previous} -> {current}; user 0 unlocked; 16384-byte pages.", flush=True)
 
 
 counts = Counter()
@@ -183,11 +238,14 @@ with ExitStack() as stack:
             original_pid = device("shell", "pidof", "-s", "org.pqckit.sample")
             if not original_pid.isdecimal():
                 raise RuntimeError("Missing live preparation process")
-            device("shell", "am", "force-stop", "org.pqckit.sample")
+            if args.reboot:
+                reboot_and_unlock(port)
+            else:
+                device("shell", "am", "force-stop", "org.pqckit.sample")
             runner.wait(timeout=15)
             stopped = subprocess.run(adb + ["shell", "pidof", "org.pqckit.sample"], capture_output=True)
             if stopped.returncode != 1 or stopped.stdout.strip():
-                raise RuntimeError("Preparation process survived force-stop")
+                raise RuntimeError("Expected the app to be stopped before relaunch")
             runner, lines = instrument(stack, origin, [*instrumentation_args, "-e", "resumeRotation", "true"])
             continue
         if line.startswith("INSTRUMENTATION_STATUS: retry_rotation="):
@@ -196,7 +254,7 @@ with ExitStack() as stack:
             if line.partition("=")[2] != candidate or saved_signer_digest(registry.new_id) != saved_digest:
                 raise RuntimeError("Restored replacement public key or encrypted record changed")
             resumed_pid = device("shell", "pidof", "-s", "org.pqckit.sample")
-            if not resumed_pid.isdecimal() or resumed_pid == original_pid:
+            if not resumed_pid.isdecimal() or (not args.reboot and resumed_pid == original_pid):
                 raise RuntimeError("Rotation retry requires a new app process")
             print(f"Android process {original_pid} stopped; {resumed_pid} redeemed the original credentials.", flush=True)
             check_counts(5, 4, 9)

@@ -74,6 +74,18 @@ API 36.1エミュレータで、最初の確認画面を開く前に旧鍵のセ
 
 随后，测试数据库的约束使服务端 `rotate` 在最后写入审计记录时失败（SQLSTATE 23514），事务随即回滚。测试强制停止 Android 应用，确认原进程已退出，再以不同的 PID 启动。重启后，应用仍可使用已有的三个会话，并用已保存的旧密钥对重启前的挑战签名，取得第四个可用会话。测试通过一次性加密文件传递 HTTP 凭据和两把公钥。重启前后，新公钥和加密签名密钥文件的 SHA-256 摘要均一致。移除测试约束后，管理员使用同一份公钥登记文件重试，最终只提交了一条轮换审计记录。此后，剩余挑战的应答和旧密钥的全部四个会话均在到期前返回 401。新密钥连续两次登录各自通过系统 PIN 验证，取消第三次登录后没有签名或签发会话。
 
+### Retry after device reboot · 端末再起動後の再試行 · 设备重启后重试
+
+```sh
+python3 android/test-login-approval.py --rotate --reboot emulator-5554
+```
+
+This variant reboots the disposable emulator with `adb reboot` after PostgreSQL rolls back the failed `rotate`. It checks that the kernel boot ID changed, confirms 16 KiB pages, unlocks Android with the test PIN, and reconnects to the same running Rust service. All three pre-reboot sessions returned 200 on `/me`, and an outstanding old-key challenge yielded a fourth usable session. The replacement public key and the digest of its encrypted signer record matched their pre-reboot values. Retrying with the original enrollment file committed one rotation. Before their deadlines, the remaining old-key challenge and all four sessions returned 401. The saved replacement key then authenticated twice with a fresh PIN confirmation each time.
+
+このテストはPostgreSQLが `rotate` をロールバックした後、専用エミュレータで `adb reboot` を実行します。カーネル起動IDの変化と16 KiBページを確認し、テストPINで初回ロックを解除して、稼働中の同じRustサービスに再接続します。再起動前の3セッションはすべて `/me` が200で、旧鍵の未使用チャレンジから4件目のセッションを取得できました。新鍵の公開鍵と暗号化済み署名鍵ファイルのダイジェストは再起動前と一致しました。同じ登録ファイルでの再試行が確定すると、残りの旧鍵チャレンジと全4セッションが期限前に401になりました。保存済みの新鍵では2回とも個別のPIN承認でログインできました。
+
+此测试在 PostgreSQL 回滚失败的 `rotate` 后，使用 `adb reboot` 重启专用模拟器。测试确认内核启动 ID 已更改、页大小仍为 16 KiB，再用测试 PIN 首次解锁设备并重新连接仍在运行的同一 Rust 服务。重启前的三个会话访问 `/me` 均返回 200，旧密钥对尚未使用的挑战签名后取得了第四个可用会话。新公钥及其加密签名密钥文件的摘要与重启前一致。使用原登记文件重试并提交轮换后，剩余旧挑战和全部四个会话在到期前均返回 401。使用已保存的新密钥登录两次，每次都通过了单独的 PIN 验证。
+
 ## Build and install · ビルドと導入 · 构建与接入
 
 Use JDK 21, Python 3, rustup, and an Android SDK with platform 35, build-tools 35.0.0 and NDK 28.2.13676358. Set `JAVA_HOME` and `ANDROID_HOME`, and put rustup’s Cargo and rustc first on `PATH`. The native build script supports macOS and Linux hosts.

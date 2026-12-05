@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -108,6 +109,10 @@ public final class LoginRotationCheck {
         }
     }
 
+    private static int bootCount(Activity activity) throws Settings.SettingNotFoundException {
+        return Settings.Global.getInt(activity.getContentResolver(), Settings.Global.BOOT_COUNT);
+    }
+
     public static void prepare(Instrumentation test, String origin, String run, byte[] seed) throws Exception {
         Activity activity = LoginApprovalCheck.launch(test);
         RotationCheckpoint checkpoint = new RotationCheckpoint(activity, run);
@@ -148,7 +153,8 @@ public final class LoginRotationCheck {
             checkSession(origin, session);
             String sessionBeforeCommit = redeem(store, oldKey, beforeCommit, origin);
             checkSession(origin, sessionBeforeCommit);
-            checkpoint.write(new JSONObject().put("origin", origin).put("pid", android.os.Process.myPid())
+            checkpoint.write(new JSONObject().put("origin", origin)
+                    .put("boot", bootCount(activity)).put("pid", android.os.Process.myPid())
                     .put("oldKey", Base64.encodeToString(oldKey, Base64.NO_WRAP))
                     .put("newKey", Base64.encodeToString(replacement, Base64.NO_WRAP))
                     .put("sessions", new JSONArray(Arrays.asList(session, sessionAfterCancel, sessionBeforeCommit)))
@@ -157,9 +163,9 @@ public final class LoginRotationCheck {
             Bundle status = new Bundle();
             status.putString("rotate_to", Base64.encodeToString(replacement, Base64.NO_WRAP));
             test.sendStatus(1, status);
-            // The host waits for the rollback, then force-stops this live process.
+            // The host terminates this process by force-stop or device reboot after rollback.
             Thread.sleep(30000);
-            throw new AssertionError("Host did not force-stop the preparation process");
+            throw new AssertionError("Preparation process survived the restart deadline");
         } finally {
             Arrays.fill(seed, (byte) 0);
             test.runOnMainSync(activity::finish);
@@ -172,8 +178,11 @@ public final class LoginRotationCheck {
     public static void resume(Instrumentation test, String origin, String run) throws Exception {
         Activity activity = LoginApprovalCheck.launch(test);
         JSONObject state = new RotationCheckpoint(activity, run).take();
-        if (state.getInt("pid") == android.os.Process.myPid() || !origin.equals(state.getString("origin"))) {
-            throw new AssertionError("Expected a new process and the original login service");
+        if (state.getInt("boot") == bootCount(activity) && state.getInt("pid") == android.os.Process.myPid()) {
+            throw new AssertionError("Expected a new process");
+        }
+        if (!origin.equals(state.getString("origin"))) {
+            throw new AssertionError("Expected the original login service");
         }
         File committed = new File(activity.getFilesDir(), "rotated-" + run);
         DeviceSignerStore store = new DeviceSignerStore(activity);
