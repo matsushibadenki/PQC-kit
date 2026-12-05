@@ -6,7 +6,7 @@ The Rust HTTP service authenticates an enrolled device for a named account. The 
 
 **Try it on macOS or Linux.** Run the first block below at the repository root. It creates a private directory named `.pqc-login`. In a second terminal, run the client block. The CLI prints the authenticated account. Enter `me` to query it again or `logout` to revoke this session. Normal end of input also logs out.
 
-**Enrollment and operation.** An operator confirms the account and public key through a trusted channel and copies only `enrollment.json` to an operator-controlled directory. Pass one record per device when starting the service. To remove a device, omit its record on every host and restart them. With the default memory store, restart clears all attempts and sessions. See below for shared PostgreSQL sessions. The CLI keeps the bearer token in memory and stores the unencrypted device seed in an owner-only file on POSIX. Mobile clients can use the existing Keychain or Keystore adapters.
+**Enrollment and operation.** An operator confirms the account and public key through a trusted channel and copies only `enrollment.json` to an operator-controlled directory. For the local memory demo, pass the records at startup and restart with a record omitted to remove that device. PostgreSQL deployments use the operator commands below. With the default memory store, restart clears all attempts and sessions. See below for shared PostgreSQL sessions. The CLI keeps the bearer token in memory and stores the unencrypted device seed in an owner-only file on POSIX. Mobile clients can use the existing Keychain or Keystore adapters.
 
 ## 日本語
 
@@ -14,7 +14,7 @@ RustのHTTPサービスが、登録済み端末をアカウントに結び付け
 
 **macOS・Linuxで試すには**、リポジトリのルートで下記の最初のコマンド群を実行します。次に、別のターミナルの同じ場所でクライアントを起動します。認証したアカウントが表示されます。`me` で再照会、`logout` でこのセッションを失効できます。標準入力を通常終了した場合もログアウトします。
 
-**登録と運用**では、管理者が信頼できる経路でアカウントと公開鍵を照合し、`enrollment.json` だけを管理者のディレクトリにコピーします。起動時に端末ごとの登録ファイルを指定します。端末の登録を解除するには、全ホストでその登録ファイルを外して再起動します。既定のメモリ構成では、再起動すると全ログイン試行と全セッションが終了します。PostgreSQLを使う構成は下記を参照してください。CLIはトークンをメモリに保持し、署名シードを所有者だけが読める平文ファイルに保存します。モバイル端末では既存のKeychainまたはKeystore連携を利用できます。
+**登録と運用**では、管理者が信頼できる経路でアカウントと公開鍵を照合し、`enrollment.json` だけを管理者のディレクトリにコピーします。ローカルのメモリ構成では起動時に登録ファイルを指定し、解除時はそのファイルを外して再起動します。PostgreSQL構成では下記の管理コマンドを使用します。既定のメモリ構成では、再起動すると全ログイン試行と全セッションが終了します。PostgreSQLを使う構成は下記を参照してください。CLIはトークンをメモリに保持し、署名シードを所有者だけが読める平文ファイルに保存します。モバイル端末では既存のKeychainまたはKeystore連携を利用できます。
 
 ## 简体中文
 
@@ -22,7 +22,7 @@ Rust HTTP 服务使用已登记设备验证账户身份。Node.js 命令行客�
 
 **在 macOS 或 Linux 上试用。** 在仓库根目录运行下方第一组命令，然后在另一个终端的同一目录运行客户端。客户端显示已认证的账户。输入 `me` 可再次查询，输入 `logout` 可注销当前会话。正常结束标准输入也会注销。
 
-**登记与运行。** 管理员通过可信渠道核对账户及公钥，仅将 `enrollment.json` 复制到管理员控制的目录。启动服务时传入每台设备的登记文件。要撤销设备，请在所有主机上移除对应的登记文件并重启。在默认的内存模式下，重启会清除所有登录尝试和会话。PostgreSQL 共享会话的配置见下文。客户端在内存中保存会话令牌，在 POSIX 系统上将未加密的签名种子存入仅所有者可读写的文件。移动客户端可使用已有的 Keychain 或 Keystore 适配器。
+**登记与运行。** 管理员通过可信渠道核对账户及公钥，仅将 `enrollment.json` 复制到管理员控制的目录。本地内存模式在启动时读入登记文件，移除文件后重启即可撤销设备。PostgreSQL 模式使用下文的管理命令。在默认的内存模式下，重启会清除所有登录尝试和会话。PostgreSQL 共享会话的配置见下文。客户端在内存中保存会话令牌，在 POSIX 系统上将未加密的签名种子存入仅所有者可读写的文件。移动客户端可使用已有的 Keychain 或 Keystore 适配器。
 
 ## Quick start · 起動手順 · 快速开始
 
@@ -59,34 +59,50 @@ node login/device.mjs login .pqc-login/device
 
 ## PostgreSQL sessions · PostgreSQLでのセッション共有 · PostgreSQL 共享会话
 
-**English.** Apply the schema once as the database owner. Give the application role the permissions below. On each host configure the same writable PostgreSQL primary, public audience and enrollment records. `PQC_LOGIN_DATABASE_URL` enables persistence. Omit it for the local in-memory demo. The listener defaults to loopback. Set `PQC_LOGIN_BIND` to the private interface address if the reverse proxy runs on another host.
+**English.** Apply the schema once as the database owner. Give the application role the permissions below. On each host configure the same writable PostgreSQL primary, public audience. `PQC_LOGIN_DATABASE_URL` enables persistence. Omit it for the local in-memory demo. The listener defaults to loopback. Set `PQC_LOGIN_BIND` to the private interface address if the reverse proxy runs on another host.
 
-**日本語。** DB所有者がスキーマを適用し、アプリ用ロールに下記の権限を付与します。各ホストに同じ書き込み可能なPostgreSQLプライマリ、公開オリジン、端末登録ファイルを指定します。`PQC_LOGIN_DATABASE_URL` を設定すると永続化が有効になり、省略するとローカル用のメモリ構成になります。既定の待ち受け先はループバックです。別ホストにリバースプロキシを置く場合は `PQC_LOGIN_BIND` にプライベートインターフェースのアドレスを指定できます。
+**日本語。** DB所有者がスキーマを適用し、アプリ用ロールに下記の権限を付与します。各ホストに同じ書き込み可能なPostgreSQLプライマリ、公開オリジンを指定します。`PQC_LOGIN_DATABASE_URL` を設定すると永続化が有効になり、省略するとローカル用のメモリ構成になります。既定の待ち受け先はループバックです。別ホストにリバースプロキシを置く場合は `PQC_LOGIN_BIND` にプライベートインターフェースのアドレスを指定できます。
 
-**简体中文。** 数据库所有者先应用会话表结构，再授予应用角色下列权限。每台主机配置相同的 PostgreSQL 可写主库、公开源和设备登记记录。设置 `PQC_LOGIN_DATABASE_URL` 即可启用持久化，省略则使用本机内存。默认监听回环地址。如果反向代理位于另一台主机，请使用 `PQC_LOGIN_BIND` 指定私有接口地址。
+**简体中文。** 数据库所有者先应用会话表结构，再授予应用角色下列权限。每台主机配置相同的 PostgreSQL 可写主库、公开源。设置 `PQC_LOGIN_DATABASE_URL` 即可启用持久化，省略则使用本机内存。默认监听回环地址。如果反向代理位于另一台主机，请使用 `PQC_LOGIN_BIND` 指定私有接口地址。
 
 **Upgrade · アップグレード · 升级**
 
-- Before updating the hosts, reapply `login/sessions.sql` and grant access to the attempts table as shown below. Existing authenticated sessions keep their deadlines. Finish or restart any outstanding login attempts from the old version before distributing verification across hosts.
-- ホストの更新前に `login/sessions.sql` を再適用し、下記の権限を試行テーブルにも付与します。発行済みセッションの期限は維持されます。旧版で開始した試行は完了するか、新版でやり直してから検証をホスト間で分散してください。
-- 更新主机前，重新应用 `login/sessions.sql`，并按下文为尝试表授权。已签发会话保留原到期时间。在跨主机分配验证请求之前，请先完成旧版发起的登录尝试，或在新版重新发起。
+- Apply the schema and grants below, then import each trusted device record once before upgrading the hosts. Previous sessions keep their deadlines. Legacy key IDs only become active after the operator supplies the matching public key. Complete the rollout on all hosts before using live revocation.
+- 下記のスキーマと権限を適用し、信頼済みの端末登録ファイルを各1回取り込んでからホストを更新してください。既存セッションの期限は維持されます。移行した鍵IDは、対応する公開鍵を管理者が登録すると利用可能になります。オンラインでの登録解除は全ホストを更新してから使用してください。
+- 应用下方表结构和权限，为每台受信任设备导入一次登记文件，然后升级各主机。现有会话保留原到期时间。只有管理员提供匹配的公钥后，旧密钥 ID 才会生效。请在所有主机升级完成后使用在线撤销。
 
 ```sh
 psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f login/sessions.sql
 psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -c 'GRANT USAGE ON SCHEMA pqc_login TO login_host' \
-  -c 'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host'
+  -c 'GRANT USAGE ON SCHEMA pqc_login TO login_host, login_operator' \
+  -c 'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host' \
+  -c 'GRANT SELECT ON pqc_login.enrollments TO login_host' \
+  -c 'GRANT SELECT, INSERT, UPDATE(public_key), DELETE ON pqc_login.enrollments TO login_operator'
+```
+
+**Device registration and revocation · 端末の登録と解除 · 设备登记与撤销**
+
+- Set the public audience on each host. Use the operator database credential for `enroll` and `revoke`. The HTTP process uses the application credential and reads the shared registry on each request. Registration prints the full hexadecimal key ID. Revocation deletes the key, its challenges and sessions for that account and audience in one commit. A later enrollment requires a fresh login.
+- 全ホストで同じ公開オリジンを設定します。`enroll` と `revoke` は管理者用DB資格情報で実行し、HTTPサービスはアプリ用資格情報で共有登録表を参照します。登録時に出力される16進数の鍵IDを解除時に指定してください。解除すると、そのサービス・アカウント・鍵に属するチャレンジとセッションも同時に削除されます。同じ鍵を再登録した場合は新しいログインが必要です。
+- 在各主机上设置相同的公开源。`enroll` 和 `revoke` 使用管理员数据库凭据，HTTP 服务使用应用凭据逐次读取共享登记表。登记命令输出完整的十六进制密钥 ID。撤销会在同一事务中删除该受众和账户下的密钥及其挑战和会话。重新登记后需重新登录。
+
+```sh
+export PQC_LOGIN_AUDIENCE='https://login.example.com'
+PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login -- enroll .pqc-login/alice.json
 ```
 
 ```sh
 export PQC_LOGIN_DATABASE_URL='postgresql://login_host@db.internal/login?sslmode=verify-full&sslrootcert=/etc/pqc/db-ca.pem'
-export PQC_LOGIN_AUDIENCE='https://login.example.com'
-cargo run --locked -p pqc-login -- .pqc-login/alice.json
+cargo run --locked -p pqc-login
 ```
 
-- Any host can issue or verify a 120-second challenge, including after the issuer restarts. Send the original attempt ticket and signed response together. Verification consumes the attempt and creates the session in one transaction. Concurrent submissions yield one grant. Any host serves `/me` or `/logout`. PostgreSQL stores a SHA-256 token digest, audience, account, signing key ID and fixed deadline. Reads never extend the 15-minute lifetime. A successful logout deletes the row. A database failure returns 503. To revoke all sessions for a device before re-enrolling it, delete matching rows in both tables by audience, account and key ID. Existing in-memory tokens require a new login when switching storage.
-- 120秒間のチャレンジは、発行元の再起動後も別のホストで検証できます。発行時の試行トークンと署名応答を一緒に送ってください。試行の消費とセッション発行は同じトランザクションで行い、同時に同じ応答が届いても発行は1件です。セッション発行後の `/me` と `/logout` は全ホストで利用できます。DBにはトークンのSHA-256、対象サービス、アカウント、署名鍵ID、固定の失効時刻を保存します。照会や再起動で15分の期限は延長されません。ログアウト成功時は行を削除し、DB障害時は503を返します。端末を再登録する前に既存セッションをすべて取り消す場合は、両テーブルから対象サービス・アカウント・鍵IDが一致する行を削除します。メモリ構成からの切り替え時は再ログインが必要です。
-- 120 秒内，任一主机都可验证挑战，即使签发主机已经重启。一起提交原始尝试令牌和签名应答。消耗尝试和创建会话在同一事务中完成，并发提交同一应答只签发一个会话。登录成功后，任意主机均可处理 `/me` 和 `/logout`。数据库保存令牌的 SHA-256 摘要、受众、账户、签名密钥 ID 和固定到期时间。查询或重启均不会延长 15 分钟的有效期。注销成功即删除会话记录，数据库故障返回 503。如需在重新登记设备前撤销其全部会话，请按受众、账户和密钥 ID 删除两张表中的对应记录。从内存模式切换后需要重新登录。
+```sh
+PQC_LOGIN_DATABASE_URL="$OPERATOR_DATABASE_URL" cargo run --locked -p pqc-login -- revoke alice "$KEY_ID_HEX"
+```
+
+- Any host can issue or verify a 120-second challenge, including after the issuer restarts. Send the original attempt ticket and signed response together. Verification consumes the attempt and creates the session in one transaction. Concurrent submissions yield one grant. Any host serves `/me` or `/logout`. PostgreSQL stores a SHA-256 token digest, audience, account, signing key ID and fixed deadline. Reads never extend the 15-minute lifetime. A successful logout deletes the row. A database failure returns 503. Existing in-memory tokens require a new login when switching storage.
+- 120秒間のチャレンジは、発行元の再起動後も別のホストで検証できます。発行時の試行トークンと署名応答を一緒に送ってください。試行の消費とセッション発行は同じトランザクションで行い、同時に同じ応答が届いても発行は1件です。セッション発行後の `/me` と `/logout` は全ホストで利用できます。DBにはトークンのSHA-256、対象サービス、アカウント、署名鍵ID、固定の失効時刻を保存します。照会や再起動で15分の期限は延長されません。ログアウト成功時は行を削除し、DB障害時は503を返します。メモリ構成からの切り替え時は再ログインが必要です。
+- 120 秒内，任一主机都可验证挑战，即使签发主机已经重启。一起提交原始尝试令牌和签名应答。消耗尝试和创建会话在同一事务中完成，并发提交同一应答只签发一个会话。登录成功后，任意主机均可处理 `/me` 和 `/logout`。数据库保存令牌的 SHA-256 摘要、受众、账户、签名密钥 ID 和固定到期时间。查询或重启均不会延长 15 分钟的有效期。注销成功即删除会话记录，数据库故障返回 503。从内存模式切换后需要重新登录。
 
 **Two-host test · 2ホストでの検証 · 双主机测试**
 

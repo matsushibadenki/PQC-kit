@@ -4,14 +4,8 @@ use axum::http::StatusCode;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
-#[derive(Clone)]
-pub struct Principal {
-    pub account: String,
-    pub key_id: Id,
-}
-
 pub enum Sessions {
-    Memory(Mutex<Tickets<Principal>>),
+    Memory(Mutex<Tickets<String>>),
     Postgres(SharedLogin),
 }
 
@@ -35,10 +29,15 @@ impl Sessions {
             .execute(&pool).await?;
         sqlx::query("SELECT audience, token_hash, account, key_id, nonce, issued_at FROM pqc_login.attempts LIMIT 0")
             .execute(&pool).await?;
+        sqlx::query(
+            "SELECT audience, account, key_id, public_key FROM pqc_login.enrollments LIMIT 0",
+        )
+        .execute(&pool)
+        .await?;
         Ok(Self::Postgres(SharedLogin { pool, audience }))
     }
 
-    pub async fn lookup(&self, id: Id) -> HttpResult<Principal> {
+    pub async fn lookup(&self, id: Id) -> HttpResult<String> {
         match self {
             Self::Memory(tickets) => Ok(tickets
                 .lock()
@@ -46,8 +45,10 @@ impl Sessions {
                 .get(&id)?
                 .clone()),
             Self::Postgres(SharedLogin { pool, audience }) => {
-                let (account, key): (String, Vec<u8>) = sqlx::query_as(
-                    "SELECT account, key_id FROM pqc_login.sessions WHERE audience = $1
+                let account: String = sqlx::query_scalar(
+                    "SELECT account FROM pqc_login.sessions
+                     JOIN pqc_login.enrollments e USING (audience, account, key_id)
+                     WHERE audience = $1 AND e.public_key IS NOT NULL
                      AND token_hash = $2 AND expires_at > clock_timestamp()",
                 )
                 .bind(audience)
@@ -56,12 +57,7 @@ impl Sessions {
                 .await
                 .map_err(unavailable)?
                 .ok_or(StatusCode::UNAUTHORIZED)?;
-                Ok(Principal {
-                    account,
-                    key_id: key
-                        .try_into()
-                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                })
+                Ok(account)
             }
         }
     }
@@ -99,7 +95,7 @@ pub(super) fn unavailable(_: sqlx::Error) -> StatusCode {
 }
 
 impl SharedLogin {
-    /// The signed challenge was loaded by attempt digest and verified against local enrollment.
+    /// The signed challenge was loaded by attempt digest and verified against the shared public key.
     pub async fn consume_and_grant(
         &self,
         id: Id,

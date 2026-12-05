@@ -20,6 +20,19 @@ impl SharedLogin {
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
+        let enrolled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM pqc_login.enrollments
+            WHERE audience=$1 AND account=$2 AND key_id=$3 AND public_key IS NOT NULL)",
+        )
+        .bind(&self.audience)
+        .bind(&input.account)
+        .bind(input.key_id.as_slice())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        if !enrolled {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
         let issued: i64 =
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
                 .fetch_one(&mut *tx)
@@ -56,15 +69,16 @@ impl SharedLogin {
         Ok((token, challenge))
     }
 
-    pub async fn challenge(&self, id: Id, nonce: Id) -> HttpResult<Challenge> {
-        let (account, key, issued): (String, Vec<u8>, i64) = sqlx::query_as(
-            "SELECT account, key_id, issued_at FROM pqc_login.attempts
-             WHERE audience=$1 AND token_hash=$2 AND nonce=$3
+    pub async fn challenge(&self, id: Id, nonce: Id) -> HttpResult<(Challenge, Vec<u8>)> {
+        let (account, key, issued, public_key): (String, Vec<u8>, i64, Vec<u8>) = sqlx::query_as(
+            "SELECT account, key_id, issued_at, e.public_key FROM pqc_login.attempts
+             JOIN pqc_login.enrollments e USING (audience, account, key_id)
+             WHERE audience=$1 AND token_hash=$2 AND nonce=$3 AND e.public_key IS NOT NULL
                AND floor(extract(epoch FROM statement_timestamp()))::bigint - issued_at BETWEEN 0 AND $4::bigint - 1",
         )
             .bind(&self.audience).bind(id.as_slice()).bind(nonce.as_slice()).bind(ATTEMPT_TTL.as_secs() as i64)
             .fetch_optional(&self.pool).await.map_err(unavailable)?.ok_or(StatusCode::UNAUTHORIZED)?;
-        Challenge::from_issuance(
+        let challenge = Challenge::from_issuance(
             nonce,
             key.try_into()
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
@@ -74,6 +88,7 @@ impl SharedLogin {
             &account,
             &self.audience,
         )
-        .map_err(status)
+        .map_err(status)?;
+        Ok((challenge, public_key))
     }
 }

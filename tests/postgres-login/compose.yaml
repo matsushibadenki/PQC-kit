@@ -18,9 +18,6 @@ services:
       PQC_LOGIN_DATABASE_URL: postgres://login_host:isolated-test@db/postgres?sslmode=disable
       PQC_LOGIN_AUDIENCE: https://login.example.test
       PQC_LOGIN_BIND: 0.0.0.0
-    volumes:
-      - ${PQC_TEST_ENROLLMENT:?}:/enrollment.json:ro
-    command: ["/enrollment.json"]
     ports:
       - "127.0.0.1::8787"
   login-b:

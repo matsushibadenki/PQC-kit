@@ -24,7 +24,7 @@ const [a, b] = ['login-a', 'login-b'];
 const address = new Map();
 
 const composeArgs = ['compose', '-p', project, '-f', file];
-const env = { ...process.env, PQC_TEST_ENROLLMENT: record, PQC_TEST_SUBNET: subnet };
+const env = { ...process.env, PQC_TEST_SUBNET: subnet };
 function compose(args, options = {}) {
   return execFileSync('docker', [...composeArgs, ...args], {
     env, encoding: 'utf8', ...options,
@@ -48,20 +48,23 @@ async function ready(host) {
   }
   throw new Error(host + ' did not become ready');
 }
-async function signedAttempt(host) {
-  const challenge = await call(host, '/login/challenge', null, JSON.stringify({
-    account, key_id: [...pqc.signerKeyId(signer.publicKey)],
+function challengeFor(host, device) {
+  return call(host, '/login/challenge', null, JSON.stringify({
+    account, key_id: [...pqc.signerKeyId(device.publicKey)],
   }));
+}
+async function signedAttempt(host, device = signer) {
+  const challenge = await challengeFor(host, device);
   assert.equal(challenge.status, 200);
   const bytes = Buffer.from(await challenge.arrayBuffer());
-  const proof = await signer.respondAsync(bytes, account, audience);
+  const proof = await device.respondAsync(bytes, account, audience);
   return { ticket: challenge.headers.get('x-login-attempt'), proof, challenge: JSON.parse(bytes) };
 }
 function submit(host, { ticket, proof }) {
   return call(host, '/login/verify', ticket, proof);
 }
-async function issue(host, verifier = host) {
-  const grant = await submit(verifier, await signedAttempt(host));
+async function issue(host, verifier = host, device = signer) {
+  const grant = await submit(verifier, await signedAttempt(host, device));
   assert.equal(grant.status, 200);
   const { access_token, expires_in } = await grant.json();
   assert.equal(expires_in, 900);
@@ -91,26 +94,31 @@ async function waitForSql(statement, expected) {
   assert.fail('Database barrier did not reach ' + expected);
 }
 
-async function race(attempt) {
-  const count = () => Number(sql('SELECT count(*) FROM pqc_login.sessions'));
-  const before = count();
-  // Both workers have verified the same signature when they reach the issuance lock.
+async function withGrantGate(whileLocked) {
   const gate = spawn('docker', [...composeArgs, 'exec', '-T', 'db', 'psql', '-Xq', '-U', 'postgres',
     '-v', 'ON_ERROR_STOP=1'], { env, stdio: ['pipe', 'ignore', 'inherit'] });
   const exited = once(gate, 'exit');
   gate.stdin.write("SET application_name='login_race_gate'; SET idle_in_transaction_session_timeout='25s'; " +
     "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('" + audience + "', 437126));\n");
-  let responses;
   try {
     await waitForSql("SELECT count(*) FROM pg_stat_activity WHERE application_name='login_race_gate' " +
       "AND state='idle in transaction'", '1');
-    responses = Promise.allSettled([submit(a, attempt), submit(b, attempt)]);
-    await waitForSql("SELECT count(DISTINCT client_addr) FROM pg_stat_activity WHERE usename='login_host' " +
-      "AND wait_event='advisory'", '2');
+    await whileLocked();
   } finally {
     gate.stdin.end('COMMIT;\n');
     assert.equal((await exited)[0], 0);
   }
+}
+
+async function race(attempt) {
+  const count = () => Number(sql('SELECT count(*) FROM pqc_login.sessions'));
+  const before = count();
+  let responses;
+  await withGrantGate(async () => {
+    responses = Promise.allSettled([submit(a, attempt), submit(b, attempt)]);
+    await waitForSql("SELECT count(DISTINCT client_addr) FROM pg_stat_activity WHERE usename='login_host' " +
+      "AND wait_event='advisory'", '2');
+  });
   const results = (await responses).map(result => {
     if (result.status === 'rejected') throw result.reason;
     return result.value;
@@ -124,15 +132,91 @@ async function race(attempt) {
   assert.equal(count(), before + 1);
 }
 
+function operatorArgs(host, args, service) {
+  return ['exec', '-T', '-e', 'PQC_LOGIN_DATABASE_URL=postgres://login_operator:isolated-test@db/postgres?sslmode=disable',
+    '-e', 'PQC_LOGIN_AUDIENCE=' + service, host, 'pqc-login', ...args];
+}
+function operator(host, args, service = audience) {
+  return compose(operatorArgs(host, args, service));
+}
+
+async function revokeDuringVerification(pending) {
+  let revocation;
+  let proofs;
+  await withGrantGate(async () => {
+    const args = operatorArgs(a, ['revoke', account, pqc.signerKeyId(signer.publicKey).toString('hex')], audience);
+    const command = spawn('docker', [...composeArgs, ...args], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+    revocation = once(command, 'exit');
+    // Queue revoke first. Both hosts can still read the challenge and verify its signature.
+    await waitForSql("SELECT count(*) FROM pg_stat_activity WHERE usename='login_operator' AND wait_event='advisory'", '1');
+    proofs = Promise.allSettled([submit(a, pending), submit(b, pending)]);
+    await waitForSql("SELECT count(DISTINCT client_addr) FROM pg_stat_activity WHERE usename='login_host' AND wait_event='advisory'", '2');
+  });
+  assert.equal((await revocation)[0], 0);
+  for (const result of await proofs) {
+    if (result.status === 'rejected') throw result.reason;
+    assert.equal(result.value.status, 401);
+  }
+}
+
+async function checkRevocation() {
+  const other = pqc.Signer.generate();
+  const otherFile = join(directory, 'other.json');
+  await writeFile(otherFile, JSON.stringify({ account, public_key: other.publicKey.toString('hex') }));
+  compose(['cp', otherFile, b + ':/tmp/other.json']);
+  operator(b, ['enroll', '/tmp/other.json']);
+  const retained = await issue(a, b, other);
+  const active = await Promise.all([issue(a, b), issue(b, a)]);
+  const pending = await Promise.all([signedAttempt(a), signedAttempt(b)]);
+  await revokeDuringVerification(pending[0]);
+  const deviceScope = " WHERE audience='" + audience + "' AND account='alice' AND key_id=decode('" +
+    pqc.signerKeyId(signer.publicKey).toString('hex') + "','hex')";
+  for (const table of ['enrollments', 'attempts', 'sessions']) {
+    assert.equal(sql('SELECT count(*) FROM pqc_login.' + table + deviceScope), '0');
+  }
+  for (const host of [a, b]) {
+    assert.equal((await challengeFor(host, signer)).status, 401);
+    for (const attempt of pending) assert.equal((await submit(host, attempt)).status, 401);
+    for (const token of active) assert.equal((await call(host, '/me', token)).status, 401);
+  }
+  await checkBoth(retained, 200);
+  await checkBoth(await issue(b, a, other), 200);
+  console.log('Revocation on host A rejected new logins, outstanding proofs and active sessions on both running hosts.');
+  operator(a, ['enroll', '/tmp/device.json']);
+  await checkBoth(await issue(b, a), 200);
+  for (const token of active) await checkBoth(token, 401);
+  for (const attempt of pending) assert.equal((await submit(b, attempt)).status, 401);
+  console.log('Another key on the same account stayed active. Re-enrollment did not revive old proofs or tokens.');
+}
+
 try {
   await writeFile(record, JSON.stringify({ account, public_key: signer.publicKey.toString('hex') }));
   compose(['build', a], { stdio: 'inherit' });
   compose(['up', '-d', '--wait', 'db']);
-  sql(await readFile(new URL('../../login/sessions.sql', import.meta.url), 'utf8'));
+  const schema = await readFile(new URL('../../login/sessions.sql', import.meta.url), 'utf8');
+  sql(schema);
+  // Simulate a pre-registry database with a valid, previously issued session.
+  const legacy = 'a5'.repeat(32);
+  const digest = createHash('sha256').update(Buffer.from(legacy, 'hex')).digest('hex');
+  const keyId = pqc.signerKeyId(signer.publicKey).toString('hex');
+  sql("ALTER TABLE pqc_login.sessions DROP CONSTRAINT enrolled_device; " +
+      "ALTER TABLE pqc_login.attempts DROP CONSTRAINT enrolled_device; DROP TABLE pqc_login.enrollments; " +
+      "INSERT INTO pqc_login.sessions VALUES ('" + audience + "',decode('" + digest + "','hex'),'alice',decode('" +
+      keyId + "','hex'),clock_timestamp()+interval '15 minutes')");
+  sql(schema);
+  sql(schema);
   sql("CREATE ROLE login_host LOGIN PASSWORD 'isolated-test'; GRANT USAGE ON SCHEMA pqc_login TO login_host; " +
+      "CREATE ROLE login_operator LOGIN PASSWORD 'isolated-test'; GRANT USAGE ON SCHEMA pqc_login TO login_operator; " +
+      'GRANT SELECT, INSERT, UPDATE(public_key), DELETE ON pqc_login.enrollments TO login_operator; ' +
+      'GRANT SELECT ON pqc_login.enrollments TO login_host; ' +
       'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host;');
   compose(['up', '-d', '--no-build', a, b]);
   await Promise.all([ready(a), ready(b)]);
+  await checkBoth(legacy, 401);
+  compose(['cp', record, a + ':/tmp/device.json']);
+  assert.equal(operator(a, ['enroll', '/tmp/device.json']), keyId);
+  await checkBoth(legacy, 200);
+  assert.equal((await call(b, '/logout', legacy)).status, 204);
   // Use an expired issuance fixture with a matching, otherwise valid signature.
   const expired = await signedAttempt(a);
   const expiredWhere = ' WHERE ' + hashPredicate(expired.ticket);
@@ -189,6 +273,7 @@ try {
 
   const expiring = await issue(a);
   const where = 'WHERE ' + hashPredicate(expiring);
+  operator(a, ['enroll', '/tmp/device.json'], 'https://other.example.test');
   sql("UPDATE pqc_login.sessions SET audience = 'https://other.example.test' " + where);
   await checkBoth(expiring, 401);
   assert.equal((await call(b, '/logout', expiring)).status, 401);
@@ -204,6 +289,7 @@ try {
   await checkBoth(expiring, 401);
   assert.equal((await call(b, '/logout', expiring)).status, 401);
   console.log('Both hosts rejected expired sessions and failed closed when the database denied reads.');
+  await checkRevocation();
 } finally {
   try { compose(['down', '--volumes', '--remove-orphans']); }
   finally { await rm(directory, { recursive: true, force: true }); }

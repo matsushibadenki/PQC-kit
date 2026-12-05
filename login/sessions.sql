@@ -21,4 +21,32 @@ CREATE TABLE IF NOT EXISTS pqc_login.attempts (
     UNIQUE (audience, nonce)
 );
 CREATE INDEX IF NOT EXISTS attempts_issued ON pqc_login.attempts (audience, issued_at);
+CREATE TABLE IF NOT EXISTS pqc_login.enrollments (
+    audience text COLLATE "C" NOT NULL,
+    account text COLLATE "C" NOT NULL,
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 32),
+    public_key bytea CHECK (octet_length(public_key) = 1984 AND sha256(public_key) = key_id),
+    PRIMARY KEY (audience, account, key_id)
+);
+CREATE INDEX IF NOT EXISTS sessions_device ON pqc_login.sessions (audience, account, key_id);
+CREATE INDEX IF NOT EXISTS attempts_device ON pqc_login.attempts (audience, account, key_id);
+
+-- Preserve pre-registry state and deadlines without treating a legacy key ID as enrollment.
+-- Only a trusted operator can supply the matching public key and activate these rows.
+DO $$
+DECLARE
+    child regclass;
+BEGIN
+    FOREACH child IN ARRAY ARRAY['pqc_login.sessions'::regclass, 'pqc_login.attempts'::regclass]
+    LOOP
+        IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = child AND conname = 'enrolled_device') THEN
+            EXECUTE format('LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE', child);
+            EXECUTE format('INSERT INTO pqc_login.enrollments(audience, account, key_id)
+                SELECT DISTINCT audience, account, key_id FROM %s ON CONFLICT DO NOTHING', child);
+            EXECUTE format('ALTER TABLE %s ADD CONSTRAINT enrolled_device
+                FOREIGN KEY (audience, account, key_id)
+                REFERENCES pqc_login.enrollments(audience, account, key_id) ON DELETE CASCADE', child);
+        END IF;
+    END LOOP;
+END $$;
 COMMIT;

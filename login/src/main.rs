@@ -1,5 +1,6 @@
 //! Device login API. Only the operator can supply enrollment records.
 mod attempts;
+mod enrollment;
 mod sessions;
 use aws_lc_rs::{digest, rand};
 use axum::{
@@ -15,12 +16,14 @@ use pqc_kit::{
     device_auth::{AuthError, CHALLENGE_TTL_SECONDS, DeviceVerifier, LoginSession, Response},
 };
 use serde::{Deserialize, Serialize};
-use sessions::{Principal, Sessions};
+use sessions::Sessions;
 use std::{
     collections::HashMap,
     env,
     error::Error,
+    ffi::OsString,
     fs,
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -89,7 +92,7 @@ impl<T> Tickets<T> {
 
 #[derive(Clone)]
 struct Attempt {
-    principal: Principal,
+    account: String,
     login: LoginSession,
 }
 
@@ -118,16 +121,7 @@ struct Start {
 
 async fn start(State(app): App, Json(input): Json<Start>) -> HttpResult<impl IntoResponse> {
     let (ticket, challenge) = match &app.sessions {
-        Sessions::Postgres(db) => {
-            let verifier = app
-                .accounts
-                .get(&input.account)
-                .ok_or(StatusCode::UNAUTHORIZED)?;
-            if !verifier.is_enrolled(&input.key_id).map_err(status)? {
-                return Err(StatusCode::UNAUTHORIZED);
-            }
-            db.start(input).await?
-        }
+        Sessions::Postgres(db) => db.start(input).await?,
         Sessions::Memory(_) => {
             run_bounded(app, move |app| {
                 let verifier = app
@@ -144,10 +138,7 @@ async fn start(State(app): App, Json(input): Json<Start>) -> HttpResult<impl Int
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
                     .insert(
                         Attempt {
-                            principal: Principal {
-                                account: input.account,
-                                key_id: input.key_id,
-                            },
+                            account: input.account,
                             login: login.clone(),
                         },
                         ATTEMPT_TTL,
@@ -175,15 +166,12 @@ async fn finish(
     let id = bearer(&headers)?;
     let access_token = match &app.sessions {
         Sessions::Postgres(db) => {
-            let challenge = db.challenge(id, response.nonce).await?;
-            let checked = run_bounded(app.clone(), move |app| {
-                let verifier = app
-                    .accounts
-                    .get(&challenge.account)
-                    .ok_or(StatusCode::UNAUTHORIZED)?;
-                verifier
-                    .check_stored_signature(&challenge, &response)
-                    .map_err(status)?;
+            let (challenge, public_key) = db.challenge(id, response.nonce).await?;
+            let checked = run_bounded(app.clone(), move |_| {
+                let message = challenge.signing_bytes().map_err(status)?;
+                if !pqc_kit::verify(&public_key, &message, &response.signature) {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
                 Ok(challenge)
             })
             .await?;
@@ -196,8 +184,8 @@ async fn finish(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
                 .get(&id)?
                 .clone();
-            let principal = run_bounded(app.clone(), move |app| {
-                app.accounts[&attempt.principal.account]
+            let account = run_bounded(app.clone(), move |app| {
+                app.accounts[&attempt.account]
                     .verify_for_session(&response, &attempt.login)
                     .map_err(status)?;
                 attempt.login.end();
@@ -206,13 +194,13 @@ async fn finish(
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
                     .0
                     .remove(&id);
-                Ok(attempt.principal)
+                Ok(attempt.account)
             })
             .await?;
             tickets
                 .lock()
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-                .insert(principal, SESSION_TTL)?
+                .insert(account, SESSION_TTL)?
         }
     };
     Ok(Json(Granted {
@@ -246,17 +234,8 @@ struct Identity {
 
 async fn me(State(app): App, headers: HeaderMap) -> HttpResult<Json<Identity>> {
     let id = bearer(&headers)?;
-    let principal = app.sessions.lookup(id).await?;
-    let verifier = app
-        .accounts
-        .get(&principal.account)
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !verifier.is_enrolled(&principal.key_id).map_err(status)? {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    Ok(Json(Identity {
-        account: principal.account,
-    }))
+    let account = app.sessions.lookup(id).await?;
+    Ok(Json(Identity { account }))
 }
 
 async fn logout(State(app): App, headers: HeaderMap) -> HttpResult<StatusCode> {
@@ -272,17 +251,17 @@ struct Enrollment {
     public_key: String,
 }
 
+impl Enrollment {
+    fn read(path: &Path) -> Result<Self, Box<dyn Error>> {
+        Ok(serde_json::from_slice(&fs::read(path)?)?)
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let mut keys: HashMap<String, Vec<Vec<u8>>> = HashMap::new();
-    for path in env::args_os().skip(1) {
-        let record: Enrollment = serde_json::from_slice(&fs::read(path)?)?;
-        keys.entry(record.account)
-            .or_default()
-            .push(hex::decode(record.public_key)?);
-    }
-    if keys.is_empty() {
-        return Err("usage: pqc-login ENROLLMENT.json [...]".into());
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
+    if let Some("enroll" | "revoke") = args.first().and_then(|v| v.to_str()) {
+        return enrollment::manage(&args).await;
     }
     let port: u16 = env::var("PQC_LOGIN_PORT")
         .unwrap_or_else(|_| "8787".into())
@@ -299,9 +278,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(e) => return Err(e.into()),
     };
     let mut accounts = HashMap::new();
-    for (name, keys) in keys {
-        let verifier = DeviceVerifier::new(&name, &audience, VerifierKeyring::new(keys)?)?;
-        accounts.insert(name, verifier);
+    if matches!(sessions, Sessions::Memory(_)) {
+        let mut keys: HashMap<String, Vec<Vec<u8>>> = HashMap::new();
+        for path in args {
+            let record = Enrollment::read(Path::new(&path))?;
+            keys.entry(record.account)
+                .or_default()
+                .push(hex::decode(record.public_key)?);
+        }
+        if keys.is_empty() {
+            return Err("usage: pqc-login ENROLLMENT.json [...]".into());
+        }
+        for (name, keys) in keys {
+            let verifier = DeviceVerifier::new(&name, &audience, VerifierKeyring::new(keys)?)?;
+            accounts.insert(name, verifier);
+        }
+    } else if !args.is_empty() {
+        eprintln!(
+            "PostgreSQL uses the shared device registry. Import trusted files once with pqc-login enroll FILE."
+        );
     }
     let app = Router::new()
         .route("/login/challenge", post(start))
