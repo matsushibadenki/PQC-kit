@@ -5,9 +5,9 @@ public enum DeviceAuthError: Error {
     case contextMismatch
 }
 
-private struct DeviceChallenge: Decodable {
+package struct DeviceChallenge: Decodable, Sendable {
     let nonce: [UInt8]
-    let keyID: [UInt8]
+    package let keyID: [UInt8]
     let issuedAt: UInt64
     let expiresAt: UInt64
     let account: String
@@ -21,7 +21,7 @@ private struct DeviceChallenge: Decodable {
         init?(intValue: Int) { return nil }
     }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Field.self)
         func read<T: Decodable>(_ name: String, as: T.Type) throws -> T {
             try fields.decode(T.self, forKey: Field(stringValue: name))
@@ -67,23 +67,31 @@ private struct DeviceResponse: Encodable {
     let signature: [UInt8]
 }
 
-extension Signer {
-    /// Respond to a Rust v1 JSON challenge using a dedicated device signing key.
-    /// Supply the account and audience from trusted local configuration.
-    public func respond(to challengeJSON: Data, expectedAccount: String, expectedAudience: String) throws -> Data {
-        let challenge: DeviceChallenge
-        do {
-            challenge = try JSONDecoder().decode(DeviceChallenge.self, from: challengeJSON)
-        } catch {
+extension DeviceChallenge {
+    package static func validated(_ json: Data, account: String, audience: String) throws -> Self {
+        guard let challenge = try? JSONDecoder().decode(Self.self, from: json) else {
             throw DeviceAuthError.invalidChallenge
         }
         // Swift String equality allows canonical equivalence. The protocol compares UTF-8 bytes.
-        guard challenge.account.utf8.elementsEqual(expectedAccount.utf8),
-              challenge.audience.utf8.elementsEqual(expectedAudience.utf8),
-              try signerKeyID(publicKey).elementsEqual(challenge.keyID) else {
+        guard challenge.account.utf8.elementsEqual(account.utf8),
+              challenge.audience.utf8.elementsEqual(audience.utf8) else {
             throw DeviceAuthError.contextMismatch
         }
-        let signature = try sign(challenge.signingBytes)
-        return try JSONEncoder().encode(DeviceResponse(nonce: challenge.nonce, signature: Array(signature)))
+        return challenge
+    }
+
+    package func response(using signer: Signer) throws -> Data {
+        guard try signerKeyID(signer.publicKey).elementsEqual(keyID) else { throw DeviceAuthError.contextMismatch }
+        let signature = try signer.sign(signingBytes)
+        return try JSONEncoder().encode(DeviceResponse(nonce: nonce, signature: Array(signature)))
+    }
+}
+
+extension Signer {
+    /// Respond to a Rust v1 JSON challenge using account and audience from trusted local configuration.
+    public func respond(to challengeJSON: Data, expectedAccount: String, expectedAudience: String) throws -> Data {
+        let challenge = try DeviceChallenge.validated(challengeJSON, account: expectedAccount,
+            audience: expectedAudience)
+        return try challenge.response(using: self)
     }
 }

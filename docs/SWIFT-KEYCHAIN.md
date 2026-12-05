@@ -14,8 +14,10 @@ import PQCKitKeychain
 
 let store = SeedKeychain(service: "com.example.files.pqc")
 
-func enrollDevice() throws {
-    try store.save(Signer(), account: "signing-v1", protection: .biometryCurrentSet)
+func enrollDevice() throws -> Data {
+    let signer = try Signer()
+    try store.save(signer, account: "signing-v1", protection: .biometryCurrentSet)
+    return signer.publicKey
 }
 
 func signDocument(_ document: Data, prompt: String) throws -> Data {
@@ -31,6 +33,44 @@ func signDocument(_ document: Data, prompt: String) throws -> Data {
 | Save recipient · 受信鍵を保存 · 保存接收密钥 | `try store.save(recipient, account: id)` |
 | Restore recipient · 受信鍵を復元 · 恢复接收密钥 | `let key = try store.restoreRecipient(account: id)` |
 | Remove one seed · 指定のシードを削除 · 删除指定种子 | `try store.remove(.recipient, account: id)` |
+
+## Swift device login · Swiftでの端末ログイン · Swift 设备登录
+
+Keep the enrolled public key, account and exact HTTPS origin in trusted local configuration. Pass the same Keychain slot used when saving the signer. The client requests a challenge, checks its account, audience and key ID, then asks the OS to verify the device owner. Provide a localized prompt for your app and an `NSFaceIDUsageDescription` on devices using Face ID.
+
+端末の登録公開鍵・アカウント・公開HTTPSオリジンを、信頼できる端末設定に保持します。署名鍵の保存に使ったKeychainのアカウント名を指定してください。クライアントはチャレンジのアカウント・オリジン・鍵IDを照合してからOSに本人確認を要求します。アプリの言語に合った確認理由を渡し、Face IDを使う場合は `NSFaceIDUsageDescription` を設定してください。
+
+将登记公钥、账户及完整 HTTPS 源保存在设备的受信配置中。指定保存签名密钥时使用的钥匙串账户名。客户端先核对挑战的账户、受众和密钥 ID，再请求系统验证设备所有者。应用应提供本地化的验证原因，并在使用面容 ID 时配置 `NSFaceIDUsageDescription`。
+
+```swift
+import Foundation
+import PQCKitKeychain
+
+func login(enrolledPublicKey: Data, localizedReason: String) async throws -> LoginGrant {
+    let client = try KeychainLoginClient(
+        store: SeedKeychain(service: "com.example.files.pqc"), keyAccount: "signing-v1",
+        account: "alice", origin: URL(string: "https://login.example.com")!,
+        publicKey: enrolledPublicKey)
+    return try await client.login(localizedReason: localizedReason)
+}
+```
+
+- Each `login` creates a new `LAContext`, disables reuse of a recent biometric device unlock and evaluates `.deviceOwnerAuthentication`. The approved context reads the seed for one signature and is invalidated before the proof is sent. A user cancellation throws `SeedKeychainError.userCancelled`; the unused challenge expires on the server. Keep the returned bearer token in memory. The prompt also applies to a previously saved `.whenUnlocked` key. Use `.biometryCurrentSet` at enrollment to require enrolled biometrics for Keychain reads.
+- `login` ごとに新しい `LAContext` を生成し、直近の生体認証による端末ロック解除の再利用を無効にして `.deviceOwnerAuthentication` を実行します。承認済みコンテキストで鍵を復元して1回署名し、送信前にコンテキストを無効化します。ユーザーが取り消すと `SeedKeychainError.userCancelled` で終了し、未使用のチャレンジはサーバーで失効します。返されたBearerトークンはメモリ内で扱ってください。既存の `.whenUnlocked` 鍵にも毎回の確認が適用されます。Keychainからの読み取り自体に生体認証を要求する場合は、登録時に `.biometryCurrentSet` を指定します。
+- 每次调用 `login` 都会创建新的 `LAContext`，禁用近期生物识别解锁的复用，并执行 `.deviceOwnerAuthentication`。经授权的上下文只读取一次种子并签名，在发送应答前失效。用户取消时抛出 `SeedKeychainError.userCancelled`，未使用的挑战在服务端到期。返回的持有者令牌应保存在内存中。此前使用 `.whenUnlocked` 保存的密钥也会在每次登录时要求验证。若读取钥匙串本身也要验证已登记的生物特征，请在登记时选用 `.biometryCurrentSet`。
+
+### Simulator test · シミュレータテスト · 模拟器测试
+
+```sh
+cargo build --locked -p pqc-login
+python3 tests/ios-simulator.py --login-server target/debug/pqc-login
+```
+
+The signed test host uses the simulator Keychain and a live loopback Rust server. It injects cancel, approve and cancel as the OS decisions and checks three distinct contexts, one seed read, one proof submission and a working session. A separate test calls the real OS policy with an invalidated context. Physical-device prompts and biometric enrollment changes remain on the roadmap.
+
+署名済みテストホストからシミュレータのKeychainとローカルのRustサーバーを使います。OSの結果として取消・承認・取消を注入し、異なるコンテキスト3件、鍵の読み取り1回、署名応答の送信1回、セッションによる本人照会の成功を確認します。別のテストでは無効化済みコンテキストで実際のOS認証APIを呼び出します。実機の確認画面と生体情報再登録の検証はロードマップに記載しています。
+
+已签名的测试宿主使用模拟器钥匙串及本地 Rust 服务。测试注入取消、批准、取消三个系统结果，验证三个独立的上下文、一次密钥读取、一次签名应答，以及成功查询身份的会话。另一个测试用已失效的上下文调用真实系统验证 API。真机提示框及重新登记生物特征的验证仍在路线图中。
 
 ## Access · アクセス条件 · 访问条件
 

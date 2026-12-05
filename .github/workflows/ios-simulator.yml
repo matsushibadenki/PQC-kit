@@ -6,6 +6,10 @@ on:
       - '.github/workflows/ios-simulator.yml'
       - '.gitattributes'
       - 'swift/**'
+      - 'login/**'
+      - 'rust/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
       - 'tests/ios-simulator.py'
       - 'tests/ios-keychain/**'
   push:
@@ -33,7 +37,10 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list runtimes
       - name: Test CryptoKit on iOS 26
-        run: python3 tests/ios-simulator.py --results-dir "$RUNNER_TEMP/pqc-ios"
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 build --locked -p pqc-login
+          python3 tests/ios-simulator.py --login-server target/debug/pqc-login --results-dir "$RUNNER_TEMP/pqc-ios"
       - name: Preserve test reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

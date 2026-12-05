@@ -40,6 +40,12 @@ cargo run --locked -p pqc-login -- .pqc-login/alice.json
 node login/device.mjs login .pqc-login/device
 ```
 
+Swift apps can log in to the same server using a Keychain signing key and OS verification for each login. [Swift login example](SWIFT-KEYCHAIN.md)
+
+Swiftアプリからも同じサーバーを利用できます。ログインごとにOSで本人確認し、Keychainの端末鍵で署名します。[Swiftのログイン例](SWIFT-KEYCHAIN.md)
+
+Swift 应用也可连接同一服务，每次登录经系统验证后使用钥匙串中的设备密钥签名。[Swift 登录示例](SWIFT-KEYCHAIN.md)
+
 ## HTTP API
 
 | Method | Path | Request · リクエスト · 请求 | Success · 成功 |

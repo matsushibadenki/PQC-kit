@@ -1,7 +1,9 @@
 """Run PQCKit on the oldest and newest available iOS 26 iPhone simulator runtimes."""
 
 import argparse
+from contextlib import contextmanager
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -13,6 +15,8 @@ REQUIRED_CASES = {
     "DeviceAuthTests/testBindsIdentityByUTF8AndKeyID()",
     "DeviceAuthTests/testRejectsMalformedChallenges()",
     "FrozenProfileTests/testFrozenProfileAndRecipientRotation()",
+    "KeychainLoginTests/testTaskCancelledDuringApprovalDropsLateSuccess()",
+    "KeychainLoginTests/testInvalidatedOSContextCannotAuthorize()",
     "ProfileTests/testEncryption()",
     "ProfileTests/testSignatures()",
     "SeedKeychainTests/testProtectionOnInsertAndWriteErrors()",
@@ -60,7 +64,7 @@ def check_result(report, udid, version, required_cases):
     print(f"iOS {os_version} · {devices[0]['modelName']} · passed {len(passed)}", flush=True)
 
 
-def test_destination(parts, device, build, results):
+def test_destination(parts, device, build, results, login_origin):
     version = ".".join(map(str, parts))
     print(f"Testing iOS {version} on {device['name']} ({device['udid']})", flush=True)
     suites = [
@@ -69,22 +73,47 @@ def test_destination(parts, device, build, results):
          {"KeychainRoundTripTests/testKeychainRoundTrip()"}),
     ]
     for scheme, options, required in suites:
+        env = os.environ.copy()
+        if scheme == "KeychainHost" and login_origin:
+            env["TEST_RUNNER_PQC_SWIFT_LOGIN_ORIGIN"] = login_origin
+            required = required | {"KeychainRoundTripTests/testPerLoginApprovalAgainstRust()"}
         bundle = results / f"iOS-{version}-{scheme}.xcresult"
         subprocess.run([
             "xcodebuild", "test", "-scheme", scheme, *options,
             "-destination", f"platform=iOS Simulator,id={device['udid']}",
             "-parallel-testing-enabled", "NO", "-derivedDataPath", str(build / scheme),
             "-resultBundlePath", str(bundle),
-        ], cwd=SWIFT_PACKAGE, check=True)
+        ], cwd=SWIFT_PACKAGE, env=env, check=True)
         report = subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(bundle),
         ])
         check_result(json.loads(report), device["udid"], version, required)
 
 
+@contextmanager
+def login_server(binary, directory):
+    if not binary:
+        yield None
+        return
+    record = directory / "enrollment.json"
+    public_key = (SWIFT_PACKAGE / "Tests/PQCKitTests/Profile1/signer.pub").read_bytes()
+    record.write_text(json.dumps({"account": "alice", "public_key": public_key.hex()}))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PQC_LOGIN_")}
+    with subprocess.Popen([binary.resolve(), record], stdout=subprocess.PIPE, text=True,
+                          env={**env, "PQC_LOGIN_PORT": "0"}) as server:
+        try:
+            match = re.fullmatch(r"Listening on (http://127\.0\.0\.1:\d+)", server.stdout.readline().strip())
+            if not match:
+                raise RuntimeError("Rust login service did not start on loopback")
+            yield match[1]
+        finally:
+            server.terminate()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, help="Keep the .xcresult bundles in this directory")
+    parser.add_argument("--login-server", type=Path, help="Test per-use approval against this pqc-login binary")
     args = parser.parse_args()
     inventory = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"]))
     with tempfile.TemporaryDirectory(prefix="pqc-ios-") as work:
@@ -94,11 +123,12 @@ def main():
             results = Path(tempfile.mkdtemp(prefix="run-", dir=args.results_dir.resolve()))
             print(f"Saving test reports in {results}", flush=True)
         failures = []
-        for parts, device in destinations(inventory["devices"]):
-            try:
-                test_destination(parts, device, Path(work) / "build", results)
-            except (subprocess.CalledProcessError, ValueError) as error:
-                failures.append(f"{device['name']} ({device['udid']}): {error}")
+        with login_server(args.login_server, Path(work)) as origin:
+            for parts, device in destinations(inventory["devices"]):
+                try:
+                    test_destination(parts, device, Path(work) / "build", results, origin)
+                except (subprocess.CalledProcessError, ValueError) as error:
+                    failures.append(f"{device['name']} ({device['udid']}): {error}")
         if failures:
             raise SystemExit("\n".join(failures))
 
