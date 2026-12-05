@@ -154,15 +154,22 @@ with ExitStack() as stack:
         lines.put(None)
 
     threading.Thread(target=read_lines, daemon=True).start()
-    expected_steps = iter(["cancel_enroll", "enroll", "rotate", "approve", "approve_again", "cancel_again"] if args.rotate else
+    expected_steps = iter(["cancel_enroll", "enroll", "rotate", "retry", "approve", "approve_again", "cancel_again"] if args.rotate else
                           ["enroll", "cancel", "approve", "cancel_again"])
     result = []
     while (line := lines.get(timeout=45)) is not None:
         if line.startswith("INSTRUMENTATION_STATUS: rotate_to="):
             if not args.rotate or next(expected_steps, None) != "rotate":
                 raise RuntimeError("Unexpected rotation request")
-            check_counts(4, 3, 5)
-            old_deadline = registry.rotate(line.partition("=")[2])
+            check_counts(5, 3, 5)
+            registry.fail_rotation(line.partition("=")[2])
+            device("shell", "run-as", "org.pqckit.sample", "touch", "files/rotate-failed-" + run_id)
+            continue
+        if line == "INSTRUMENTATION_STATUS: retry_rotation=ready":
+            if not args.rotate or next(expected_steps, None) != "retry":
+                raise RuntimeError("Unexpected rotation retry")
+            check_counts(5, 4, 9)
+            old_deadline = registry.retry_rotation()
             device("shell", "run-as", "org.pqckit.sample", "touch", "files/rotated-" + run_id)
             continue
         result.append(line)
@@ -177,11 +184,12 @@ with ExitStack() as stack:
             or "INSTRUMENTATION_CODE: -1" not in result or runner.wait() != 0):
         raise RuntimeError("\n".join(result))
     if args.rotate:
-        check_counts(7, 5, 7, rejected_sessions=3)
+        check_counts(8, 6, 11, rejected_sessions=4)
         if relay.last_rejection >= old_deadline:
             raise RuntimeError("Old credentials could have expired before the rejection")
         print("Legacy session and pre-issued proofs worked after save cancellation and retry. "
-              "After rotation: three old sessions, pending proof and new challenge rejected (401). "
+              "Failed server rotation preserved all old sessions and an outstanding challenge. "
+              "After retry: four old sessions, pending proof and new challenge rejected (401). "
               "Replacement logins: two PIN approvals, two signatures and usable sessions; cancellation signed nothing.")
     else:
         check_counts(3, 1, 1)

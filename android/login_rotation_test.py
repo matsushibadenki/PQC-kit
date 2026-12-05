@@ -10,7 +10,7 @@ import time
 
 class RotationRegistry:
     def __init__(self, stack, root, directory, env, origin, legacy_record):
-        self.directory = directory
+        self.replacement_record = directory / "replacement.json"
         self.login = root / "target/debug/pqc-login"
         password = secrets.token_hex(24)
         self.container = subprocess.check_output([
@@ -44,11 +44,30 @@ class RotationRegistry:
     def operator(self, *args):
         return subprocess.check_output([self.login, *args], env=self.env, text=True, timeout=15).strip()
 
-    def rotate(self, encoded):
+    def check_registration(self, key_id, rotations):
+        # This disposable database has one device. Failed changes must leave no committed rotation event.
+        enrolled = self.sql("SELECT encode(key_id, 'hex') FROM pqc_login.enrollments")
+        events = self.sql("SELECT count(*) FROM pqc_login.device_audit WHERE action = 'rotate'")
+        if enrolled != key_id or int(events) != rotations:
+            raise RuntimeError("Unexpected enrollment or committed rotation count")
+
+    def fail_rotation(self, encoded):
         pub = base64.b64decode(encoded, validate=True)
         new_id = hashlib.sha256(pub).hexdigest()
         if len(pub) != 1984 or new_id == self.old_id:
             raise RuntimeError("Invalid replacement public key")
+        self.replacement_record.write_text(json.dumps({"account": "android-login", "public_key": pub.hex()}))
+        self.new_id = new_id
+        # Fail the last write, after the transaction deleted the old enrollment and installed the new one.
+        self.sql("ALTER TABLE pqc_login.device_audit ADD CONSTRAINT test_reject_rotation CHECK (action <> 'rotate')")
+        attempt = subprocess.run([self.login, "rotate", "android-login", self.old_id, self.replacement_record],
+                                 env=self.env, capture_output=True, text=True, timeout=15)
+        if attempt.returncode == 0 or "SQLSTATE 23514" not in attempt.stderr:
+            raise RuntimeError("Expected the rotate command to fail its audit constraint")
+        self.check_registration(self.old_id, 0)
+
+    def retry_rotation(self):
+        self.sql("ALTER TABLE pqc_login.device_audit DROP CONSTRAINT test_reject_rotation")
         # The old-credential 401s must precede the original deadlines. Convert the remaining DB lifetime
         # to a monotonic host deadline without depending on the emulator's wall clock.
         started = time.monotonic()
@@ -57,8 +76,7 @@ class RotationRegistry:
             FROM pqc_login.attempts a JOIN pqc_login.sessions s USING (audience, account, key_id);
         """)
         deadline = started + float(remaining)
-        record = self.directory / "replacement.json"
-        record.write_text(json.dumps({"account": "android-login", "public_key": pub.hex()}))
-        if self.operator("rotate", "android-login", self.old_id, record) != new_id:
+        if self.operator("rotate", "android-login", self.old_id, self.replacement_record) != self.new_id:
             raise RuntimeError("Unexpected rotation result")
+        self.check_registration(self.new_id, 1)
         return deadline

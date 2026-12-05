@@ -90,13 +90,13 @@ public final class LoginRotationCheck {
         throw new AssertionError("Cancelled save returned a replacement key");
     }
 
-    private static void awaitRotation(Instrumentation test, File committed, byte[] newPublicKey) throws Exception {
+    private static void awaitOperator(Instrumentation test, File acknowledgement, String step, String value) throws Exception {
         Bundle status = new Bundle();
-        status.putString("rotate_to", Base64.encodeToString(newPublicKey, Base64.NO_WRAP));
+        status.putString(step, value);
         test.sendStatus(1, status);
         long deadline = SystemClock.elapsedRealtime() + 30000;
-        while (!committed.isFile()) {
-            if (SystemClock.elapsedRealtime() >= deadline) throw new AssertionError("Rotation did not commit");
+        while (!acknowledgement.isFile()) {
+            if (SystemClock.elapsedRealtime() >= deadline) throw new AssertionError("Operator did not acknowledge " + step);
             Thread.sleep(50);
         }
     }
@@ -104,6 +104,7 @@ public final class LoginRotationCheck {
     public static void run(Instrumentation test, String origin, String run, byte[] seed) throws Exception {
         if (!run.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("Invalid run ID");
         Activity activity = LoginApprovalCheck.launch(test);
+        File failed = new File(activity.getFilesDir(), "rotate-failed-" + run);
         File committed = new File(activity.getFilesDir(), "rotated-" + run);
         DeviceSignerStore store = new DeviceSignerStore(activity);
         byte[] oldKey = PqcKit.signerPublicKey(seed);
@@ -119,9 +120,10 @@ public final class LoginRotationCheck {
             Reply first = request(origin, "/login/challenge", null, start, 200);
             String session = redeem(store, oldKey, first, origin);
             checkSession(origin, session);
-            // Each challenge can be redeemed only once. Issue all three before showing the first prompt.
+            // Each challenge can be redeemed only once. Issue them all before showing the first prompt.
             Reply afterCancel = request(origin, "/login/challenge", null, start, 200);
             Reply beforeCommit = request(origin, "/login/challenge", null, start, 200);
+            Reply afterFailedRotation = request(origin, "/login/challenge", null, start, 200);
             Reply afterCommit = request(origin, "/login/challenge", null, start, 200);
             Set<String> previousKeys = wrappingKeys();
             byte[] newSeed = PqcKit.newSignerSeed();
@@ -141,12 +143,19 @@ public final class LoginRotationCheck {
             checkSession(origin, session);
             String sessionBeforeCommit = redeem(store, oldKey, beforeCommit, origin);
             checkSession(origin, sessionBeforeCommit);
-            awaitRotation(test, committed, replacement);
+            awaitOperator(test, failed, "rotate_to", Base64.encodeToString(replacement, Base64.NO_WRAP));
+            for (String token : new String[]{session, sessionAfterCancel, sessionBeforeCommit}) {
+                checkSession(origin, token);
+            }
+            String sessionAfterFailure = redeem(store, oldKey, afterFailedRotation, origin);
+            checkSession(origin, sessionAfterFailure);
+            // The operator retries with its saved public record. The candidate seed has already been cleared.
+            awaitOperator(test, committed, "retry_rotation", "ready");
 
             // Keep the old local key until the server has rejected its otherwise valid proof and bearer.
             byte[] proof = store.respond(oldKey, afterCommit.data, ACCOUNT, origin);
             request(origin, "/login/verify", afterCommit.attempt, proof, 401);
-            for (String token : new String[]{session, sessionAfterCancel, sessionBeforeCommit}) {
+            for (String token : new String[]{session, sessionAfterCancel, sessionBeforeCommit, sessionAfterFailure}) {
                 request(origin, "/me", token, null, 401);
             }
             request(origin, "/login/challenge", null, start, 401);
@@ -154,6 +163,7 @@ public final class LoginRotationCheck {
         } finally {
             Arrays.fill(seed, (byte) 0);
             test.runOnMainSync(activity::finish);
+            failed.delete();
             committed.delete();
             store.remove(oldKey);
             if (replacement != null) store.remove(replacement);
