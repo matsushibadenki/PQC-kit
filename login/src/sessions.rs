@@ -34,6 +34,10 @@ impl Sessions {
         )
         .execute(&pool)
         .await?;
+        sqlx::query("SELECT audience, request_limit, window_seconds FROM pqc_login.account_rate_policy LIMIT 0")
+            .execute(&pool).await?;
+        sqlx::query("SELECT audience, account, requests, expires_at FROM pqc_login.account_rate_windows LIMIT 0")
+            .execute(&pool).await?;
         Ok(Self::Postgres(SharedLogin { pool, audience }))
     }
 

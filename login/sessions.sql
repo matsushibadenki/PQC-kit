@@ -31,6 +31,21 @@ CREATE TABLE IF NOT EXISTS pqc_login.enrollments (
 CREATE INDEX IF NOT EXISTS sessions_device ON pqc_login.sessions (audience, account, key_id);
 CREATE INDEX IF NOT EXISTS attempts_device ON pqc_login.attempts (audience, account, key_id);
 
+-- Optional operator overrides. Login hosts only read the common policy.
+CREATE TABLE IF NOT EXISTS pqc_login.account_rate_policy (
+    audience text COLLATE "C" PRIMARY KEY,
+    request_limit integer NOT NULL CHECK (request_limit > 0),
+    window_seconds integer NOT NULL CHECK (window_seconds > 0)
+);
+CREATE TABLE IF NOT EXISTS pqc_login.account_rate_windows (
+    audience text COLLATE "C" NOT NULL,
+    account text COLLATE "C" NOT NULL,
+    expires_at timestamptz NOT NULL,
+    requests integer NOT NULL CHECK (requests > 0),
+    PRIMARY KEY (audience, account)
+);
+CREATE INDEX IF NOT EXISTS account_rate_expiry ON pqc_login.account_rate_windows (audience, expires_at);
+
 -- Preserve pre-registry state and deadlines without treating a legacy key ID as enrollment.
 -- Only a trusted operator can supply the matching public key and activate these rows.
 DO $$

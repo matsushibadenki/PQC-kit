@@ -49,23 +49,23 @@ async function ready(host) {
   }
   throw new Error(host + ' did not become ready');
 }
-function challengeFor(host, device) {
+function challengeFor(host, device, owner = account) {
   return call(host, '/login/challenge', null, JSON.stringify({
-    account, key_id: [...pqc.signerKeyId(device.publicKey)],
+    account: owner, key_id: [...pqc.signerKeyId(device.publicKey)],
   }));
 }
-async function signedAttempt(host, device = signer) {
-  const challenge = await challengeFor(host, device);
+async function signedAttempt(host, device = signer, owner = account) {
+  const challenge = await challengeFor(host, device, owner);
   assert.equal(challenge.status, 200);
   const bytes = Buffer.from(await challenge.arrayBuffer());
-  const proof = await device.respondAsync(bytes, account, audience);
+  const proof = await device.respondAsync(bytes, owner, audience);
   return { ticket: challenge.headers.get('x-login-attempt'), proof, challenge: JSON.parse(bytes) };
 }
 function submit(host, { ticket, proof }) {
   return call(host, '/login/verify', ticket, proof);
 }
-async function issue(host, verifier = host, device = signer) {
-  const grant = await submit(verifier, await signedAttempt(host, device));
+async function issue(host, verifier = host, device = signer, owner = account) {
+  const grant = await submit(verifier, await signedAttempt(host, device, owner));
   assert.equal(grant.status, 200);
   const { access_token, expires_in } = await grant.json();
   assert.equal(expires_in, 900);
@@ -160,10 +160,10 @@ async function changeDuringVerification(pending, commandArgs) {
   }
 }
 
-async function copyRecord(host, name, device) {
+async function copyRecord(host, name, device, owner = account) {
   const local = join(directory, name);
   const remote = '/tmp/' + name;
-  await writeFile(local, JSON.stringify({ account, public_key: device.publicKey.toString('hex') }));
+  await writeFile(local, JSON.stringify({ account: owner, public_key: device.publicKey.toString('hex') }));
   compose(['cp', local, host + ':' + remote]);
   return remote;
 }
@@ -277,6 +277,72 @@ async function checkConcurrentRotations() {
     ' rejected the stale old key. Both live hosts accepted only the winning candidate and rejected old proofs and sessions.');
 }
 
+async function checkAccountRateLimit(otherDevice) {
+  const owner = 'rate-limited';
+  const devices = [pqc.Signer.generate(), pqc.Signer.generate()];
+  for (const [i, key] of devices.entries()) {
+    operator(a, ['enroll', await copyRecord(a, 'limited-' + i + '.json', key, owner)]);
+  }
+  sql("UPDATE pqc_login.account_rate_policy SET request_limit=6, window_seconds=10 WHERE audience='" + audience + "'");
+  const hosts = [a, b];
+  const attempts = await Promise.all(hosts.map((host, i) => signedAttempt(host, devices[i], owner)));
+  assert.equal((await challengeFor(a, otherDevice, owner)).status, 401);
+  const invalid = JSON.parse(attempts[0].proof);
+  invalid.signature[6] ^= 1;
+  for (const host of hosts) {
+    assert.equal((await submit(host, { ...attempts[0], proof: JSON.stringify(invalid) })).status, 401);
+  }
+  assert.equal((await submit(a, { ...attempts[0], proof: attempts[1].proof })).status, 401);
+  // Two valid proofs on different hosts compete for the sixth and final request.
+  const final = await Promise.all([submit(b, attempts[0]), submit(a, attempts[1])]);
+  assert.deepEqual(final.map(r => r.status).sort(), [200, 429]);
+  const remaining = attempts[final.findIndex(r => r.status === 429)];
+  const where = " WHERE audience='" + audience + "' AND account='rate-limited'";
+  const deadline = sql('SELECT expires_at FROM pqc_login.account_rate_windows' + where);
+  for (const host of hosts) {
+    assert.equal((await challengeFor(host, devices[0], owner)).status, 429);
+    assert.equal((await submit(host, remaining)).status, 429);
+    assert.equal((await challengeFor(host, otherDevice, owner)).status, 401);
+  }
+  assert.equal(sql('SELECT requests FROM pqc_login.account_rate_windows' + where), '6');
+  assert.equal(sql('SELECT expires_at FROM pqc_login.account_rate_windows' + where), deadline);
+  const otherToken = await issue(b, a, otherDevice, 'neighbor');
+  assert.deepEqual(await (await call(b, '/me', otherToken)).json(), { account: 'neighbor' });
+  sql('SELECT pg_sleep(greatest(0, extract(epoch FROM expires_at - clock_timestamp()))::double precision) ' +
+    'FROM pqc_login.account_rate_windows' + where);
+  assert.equal((await submit(b, remaining)).status, 200);
+  const fresh = await issue(a, b, devices[0], owner);
+  assert.deepEqual(await (await call(a, '/me', fresh)).json(), { account: owner });
+  console.log('Shared account budget: one of two final proofs admitted, both hosts returned 429, neighbor logged in, then the limited account logged in after expiry.');
+}
+
+async function checkProxyRateLimit(otherDevice) {
+  compose(['up', '-d', 'proxy']);
+  await ready('proxy');
+  // Neither request can consume an account budget. Any 429 here is from the proxy.
+  const unknown = JSON.stringify({ account: 'unregistered', key_id: Array(32).fill(0) });
+  const burst = await Promise.all(Array.from({ length: 24 }, (_, i) => {
+    const path = i % 2 ? '/login/challenge' : '/login/verify';
+    return fetch(address.get('proxy') + path, { method: 'POST', body: unknown,
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.' + (i + 1) },
+      signal: AbortSignal.timeout(10000) });
+  }));
+  for (const path of ['/login/challenge', '/login/verify']) {
+    assert.ok(burst.some(r => new URL(r.url).pathname === path && r.status === 429));
+  }
+  assert.ok(burst.some(r => r.status === 401));
+  assert.ok(burst.every(r => [401, 429].includes(r.status)));
+  assert.equal((await call('proxy', '/me')).status, 401);
+  // A second socket peer can still reach the same listener using its loopback interface.
+  compose(['exec', '-T', 'proxy', 'wget', '-q', '-O', '/dev/null', '--header', 'Content-Type: application/json',
+    '--post-data', JSON.stringify({ account: 'neighbor', key_id: [...pqc.signerKeyId(otherDevice.publicKey)] }),
+    'http://127.0.0.1:8787/login/challenge']);
+  await delay(3000); // Drain the five-request burst at two requests per second.
+  const token = await issue('proxy', 'proxy', otherDevice, 'neighbor');
+  assert.deepEqual(await (await call('proxy', '/me', token)).json(), { account: 'neighbor' });
+  console.log('Proxy IP budget: both login routes returned 429 for one peer, a second peer was admitted, and login recovered after refill.');
+}
+
 try {
   await writeFile(record, JSON.stringify({ account, public_key: signer.publicKey.toString('hex') }));
   compose(['build', a], { stdio: 'inherit' });
@@ -296,8 +362,11 @@ try {
   sql("CREATE ROLE login_host LOGIN PASSWORD 'isolated-test'; GRANT USAGE ON SCHEMA pqc_login TO login_host; " +
       "CREATE ROLE login_operator LOGIN PASSWORD 'isolated-test'; GRANT USAGE ON SCHEMA pqc_login TO login_operator; " +
       'GRANT SELECT, INSERT, UPDATE(public_key), DELETE ON pqc_login.enrollments TO login_operator; ' +
-      'GRANT SELECT ON pqc_login.enrollments TO login_host; ' +
+      'GRANT SELECT ON pqc_login.enrollments, pqc_login.account_rate_policy TO login_host; ' +
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON pqc_login.account_rate_windows TO login_host; ' +
       'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host;');
+  // Keep the pre-existing lifecycle and replay tests independent of the rate-limit boundary test.
+  sql("INSERT INTO pqc_login.account_rate_policy VALUES ('" + audience + "', 180, 60)");
   compose(['up', '-d', '--no-build', a, b]);
   await Promise.all([ready(a), ready(b)]);
   await checkBoth(legacy, 401);
@@ -386,6 +455,10 @@ try {
   await checkRevocation();
   await checkRotation();
   await checkConcurrentRotations();
+  const neighbor = pqc.Signer.generate();
+  operator(b, ['enroll', await copyRecord(b, 'neighbor.json', neighbor, 'neighbor')]);
+  await checkAccountRateLimit(neighbor);
+  await checkProxyRateLimit(neighbor);
 } finally {
   try { compose(['down', '--volumes', '--remove-orphans']); }
   finally { await rm(directory, { recursive: true, force: true }); }

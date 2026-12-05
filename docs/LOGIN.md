@@ -78,8 +78,31 @@ psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f login/sessions.sql
 psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 \
   -c 'GRANT USAGE ON SCHEMA pqc_login TO login_host, login_operator' \
   -c 'GRANT SELECT, INSERT, DELETE ON pqc_login.sessions, pqc_login.attempts TO login_host' \
-  -c 'GRANT SELECT ON pqc_login.enrollments TO login_host' \
+  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON pqc_login.account_rate_windows TO login_host' \
+  -c 'GRANT SELECT ON pqc_login.enrollments, pqc_login.account_rate_policy TO login_host' \
   -c 'GRANT SELECT, INSERT, UPDATE(public_key), DELETE ON pqc_login.enrollments TO login_operator'
+```
+
+### Login rate limits · ログインのレート制限 · 登录限流
+
+**English.** Load the NGINX configuration in the `http` context, point both upstreams at private login hosts and configure the public TLS listener before deployment. The supplied HTTP listener is for local testing. Allow backend access only from the proxy. The two login endpoints share one IP budget on this NGINX instance across its workers: two requests per second, with up to five excess requests admitted immediately. Clients behind the same NAT share this budget. The key is the socket peer address. If there is another proxy in front, configure real-IP processing only for its trusted addresses. [NGINX configuration](../login/nginx.conf) · [NGINX rate limiting](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html)
+
+PostgreSQL hosts share a second budget per audience and account across all enrolled keys. The default is **60 requests in a 60-second window**, starting at the first admission on the database clock. A challenge request with a registered key and a verification request with a live attempt ticket cost one each. A wrong nonce or invalid signature still spends that verification request. Unknown keys and invalid tickets receive 401 at the application and do not allocate counters. Both layers return 429 on exhaustion. Rejections do not extend the window. Session lookup and logout remain available. Apply the schema and grants above before updating the hosts. The database owner can override the policy for one audience using the example below. Changes to the limit apply on the next request, and existing windows retain their original deadline.
+
+**日本語。** NGINX設定を `http` コンテキストに読み込み、上流にプライベートなログインホスト2台を指定します。同梱のHTTP待受はローカル検証用です。配備時は公開先でTLSを設定し、バックエンドへの接続をプロキシに限定してください。2つのログイン経路で接続元IPごとに毎秒2件の枠を共有し、超過分は最大5件まで即時に通します。この枠は1台のNGINXの全ワーカーで共有され、同じNATからの利用者は同じ枠を使います。手前に別のプロキシを置く場合は、送信元IPを復元する設定の信頼先をそのプロキシのアドレスに限定してください。[NGINX設定](../login/nginx.conf)
+
+PostgreSQLでは同じオリジン・アカウントの全登録鍵と全ホストが、既定で**60秒間に60要求**の枠を共有します。期間は最初の受け付け時からDB時計で計ります。登録鍵による発行要求と、有効な試行トークンを使う検証要求をそれぞれ1件に数えます。Nonceや署名が誤っていても検証の1件を消費します。未登録鍵・無効なトークンはアプリで401となり、アカウント枠を消費しません。各層で上限に達すると429を返し、拒否によって期間は延長されません。既存セッションの照会・ログアウトは引き続き利用できます。全ホストの更新前に上記のスキーマと権限を適用してください。下記のSQLでDB所有者がオリジン別に設定できます。上限件数は次の要求から、期間の変更は次の枠から有効です。
+
+**简体中文。** 将 NGINX 配置加载到 `http` 上下文，上游指向两台私有登录主机。随附的 HTTP 监听用于本地验证。部署时配置公开 TLS 监听，并限制后端仅允许代理访问。两个登录端点按连接来源 IP 共用每秒 2 个请求的配额，最多额外放行 5 个突发请求。配额在单个 NGINX 实例的工作进程间共享，同一 NAT 后的客户端共用一份。若前面还有代理，仅信任该代理地址提供的真实源 IP。[NGINX 配置](../login/nginx.conf)
+
+PostgreSQL 按受众和账户在所有主机及登记密钥之间共享配额，默认**每 60 秒 60 个请求**，由数据库时钟从首次受理开始计时。用登记密钥申请挑战、用有效尝试令牌提交验证各计一次。随机数错误或签名无效也会消耗该次验证配额。未知密钥及无效令牌在应用层返回 401，不占账户配额。任一层超限均返回 429，拒绝不会延长窗口，已有会话仍可查询和注销。升级各主机前先应用上方表结构与授权。数据库所有者可按下例为一个受众调整策略，新上限从下一请求起生效，已有窗口保留原截止时间。
+
+```sql
+INSERT INTO pqc_login.account_rate_policy (audience, request_limit, window_seconds)
+VALUES ('https://login.example.com', 60, 60)
+ON CONFLICT (audience) DO UPDATE SET
+    request_limit = EXCLUDED.request_limit,
+    window_seconds = EXCLUDED.window_seconds;
 ```
 
 **Device registration and revocation · 端末の登録と解除 · 设备登记与撤销**
