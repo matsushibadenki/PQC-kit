@@ -25,9 +25,13 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("serial", help="disposable emulator serial")
 parser.add_argument("--rotate", action="store_true", help="rotate a legacy enrollment on a 16 KiB emulator with PostgreSQL")
 parser.add_argument("--reboot", action="store_true", help="with --rotate, reboot Android after rollback and unlock with the test PIN")
+parser.add_argument("--restart-server", action="store_true",
+                    help="with --rotate, restart the Rust login service on the same PostgreSQL database after rollback")
 args = parser.parse_args()
 if args.reboot and not args.rotate:
     parser.error("--reboot requires --rotate")
+if args.restart_server and not args.rotate:
+    parser.error("--restart-server requires --rotate")
 if not re.fullmatch(r"emulator-\d+", args.serial):
     parser.error("select a disposable Android emulator")
 pin = os.environ.get("PQC_TEST_AVD_PIN", "2468")
@@ -121,7 +125,7 @@ def reboot_and_unlock(port):
         if time.monotonic() >= deadline:
             raise RuntimeError("User storage did not unlock")
         time.sleep(0.2)
-    # adb reverse is transport-local. Keep the original audience, Rust process and database.
+    # adb reverse is transport-local. Restore the route to the original service origin.
     endpoint = f"tcp:{port}"
     mappings = [line.split()[-2:] for line in device("reverse", "--list").splitlines()]
     if [endpoint, endpoint] not in mappings:
@@ -164,6 +168,17 @@ def stop(process):
     if process.poll() is None:
         process.terminate()
     process.wait(timeout=10)
+
+
+def start_backend(stack, server_args, env, relay):
+    backend = subprocess.Popen(server_args, stdout=subprocess.PIPE, text=True, env=env)
+    stack.callback(backend.stdout.close)
+    stack.callback(stop, backend)
+    greeting = backend.stdout.readline().strip()
+    if not greeting.startswith("Listening on http://127.0.0.1:"):
+        raise RuntimeError("Rust login service did not start")
+    relay.backend_port = urlsplit(greeting.split()[-1]).port
+    return backend
 
 
 def instrument(stack, origin, extras):
@@ -209,13 +224,8 @@ with ExitStack() as stack:
         instrumentation_args = ["-e", "rotationRun", run_id]
     else:
         server_args.append(record)
-    backend = subprocess.Popen(server_args, stdout=subprocess.PIPE, text=True,
-                               env=dict(env, PQC_LOGIN_PORT="0", PQC_LOGIN_AUDIENCE=origin))
-    stack.callback(stop, backend)
-    greeting = backend.stdout.readline().strip()
-    if not greeting.startswith("Listening on http://127.0.0.1:"):
-        raise RuntimeError("Rust login service did not start")
-    relay.backend_port = urlsplit(greeting.split()[-1]).port
+    server_env = dict(env, PQC_LOGIN_PORT="0", PQC_LOGIN_AUDIENCE=origin)
+    backend = start_backend(stack, server_args, server_env, relay)
     threading.Thread(target=relay.serve_forever, daemon=True).start()
     stack.callback(relay.shutdown)
     device("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}")
@@ -238,6 +248,11 @@ with ExitStack() as stack:
             original_pid = device("shell", "pidof", "-s", "org.pqckit.sample")
             if not original_pid.isdecimal():
                 raise RuntimeError("Missing live preparation process")
+            if args.restart_server:
+                if backend.poll() is not None:
+                    raise RuntimeError("Original Rust server exited before the restart")
+                original_backend_pid = backend.pid
+                stop(backend)
             if args.reboot:
                 reboot_and_unlock(port)
             else:
@@ -246,6 +261,11 @@ with ExitStack() as stack:
             stopped = subprocess.run(adb + ["shell", "pidof", "org.pqckit.sample"], capture_output=True)
             if stopped.returncode != 1 or stopped.stdout.strip():
                 raise RuntimeError("Expected the app to be stopped before relaunch")
+            if args.restart_server:
+                backend = start_backend(stack, server_args, server_env, relay)
+                if backend.pid == original_backend_pid:
+                    raise RuntimeError("Expected a different Rust server PID")
+                print(f"Rust server PID {original_backend_pid} -> {backend.pid}; same database and origin.", flush=True)
             runner, lines = instrument(stack, origin, [*instrumentation_args, "-e", "resumeRotation", "true"])
             continue
         if line.startswith("INSTRUMENTATION_STATUS: retry_rotation="):

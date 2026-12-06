@@ -86,6 +86,18 @@ This variant reboots the disposable emulator with `adb reboot` after PostgreSQL 
 
 此测试在 PostgreSQL 回滚失败的 `rotate` 后，使用 `adb reboot` 重启专用模拟器。测试确认内核启动 ID 已更改、页大小仍为 16 KiB，再用测试 PIN 首次解锁设备并重新连接仍在运行的同一 Rust 服务。重启前的三个会话访问 `/me` 均返回 200，旧密钥对尚未使用的挑战签名后取得了第四个可用会话。新公钥及其加密签名密钥文件的摘要与重启前一致。使用原登记文件重试并提交轮换后，剩余旧挑战和全部四个会话在到期前均返回 401。使用已保存的新密钥登录两次，每次都通过了单独的 PIN 验证。
 
+### Restart the device and Rust server · 端末とRustサーバーの再起動 · 同时重启设备和 Rust 服务
+
+```sh
+python3 android/test-login-approval.py --rotate --reboot --restart-server emulator-5554
+```
+
+After the failed rotation rolls back, this test stops the Rust server and waits for it to exit before rebooting Android. After first unlock, it starts a new Rust process with the original audience and the same PostgreSQL database. It checks the Android kernel boot ID and both server PIDs. Before retry, all three old sessions must return 200 and an outstanding challenge must yield a fourth usable session. The retry uses the original public enrollment file and checks that the replacement public key and encrypted signer file still match. After commit, the remaining pre-reboot challenge and all four old sessions must return 401 before expiry, and the saved replacement key must pass a new login.
+
+このテストは `rotate` のロールバック後にRustサーバーを停止し、プロセスの終了を待ってからAndroidを再起動します。初回PIN解除後、元のオリジンと同じPostgreSQLデータベースで新しいRustプロセスを起動し、端末のカーネル起動IDとサーバーPIDの変化を確認します。再試行前に旧セッション3件で200が返り、発行済みチャレンジから4件目のセッションを取得できることを検証します。新しい公開鍵と暗号化済み署名鍵ファイルの一致を確認し、元の登録ファイルで再試行します。確定後は残りの旧チャレンジと全4セッションが期限前に401になり、保存済みの新鍵でログインできることを確認します。
+
+此测试在 `rotate` 回滚后停止 Rust 服务，等待进程退出，再重启 Android。首次使用 PIN 解锁后，测试以原服务源和同一 PostgreSQL 数据库启动新的 Rust 进程，并核对内核启动 ID 与服务 PID 的变化。重试前，三个旧会话均应返回 200，重启前签发的挑战应能换取第四个可用会话。测试核对新公钥及加密签名密钥文件，使用原公钥登记文件重试。提交后，剩余的旧挑战和全部四个旧会话应在到期前返回 401，已保存的新密钥应能登录。
+
 ## Build and install · ビルドと導入 · 构建与接入
 
 Use JDK 21, Python 3, rustup, and an Android SDK with platform 35, build-tools 35.0.0 and NDK 28.2.13676358. Set `JAVA_HOME` and `ANDROID_HOME`, and put rustup’s Cargo and rustc first on `PATH`. The native build script supports macOS and Linux hosts.
