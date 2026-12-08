@@ -18,14 +18,17 @@ on:
 permissions:
   contents: read
 
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+  AWS_LC_SYS_PREBUILT_NASM: '1'
+
 jobs:
-  consumers:
+  package:
+    name: Package Windows x64 MSVC SDK
     runs-on: windows-2025
     timeout-minutes: 30
-    env:
-      RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
-      AWS_LC_SYS_PREBUILT_NASM: '1'
-      CARGO_PROFILE_DEV_DEBUG: '0'
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,21 +37,65 @@ jobs:
         run: |
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal &&
           rustc -vV &&
-          cmake --version &&
-          python --version
+          cmake --version
       - name: Build and install the DLL and import library
         run: |
           cmake -S c -B target/c-build -G "Visual Studio 18 2026" -A x64 &&
           cmake --build target/c-build --config Release --parallel &&
           cmake --install target/c-build --config Release --prefix "$PWD/target/c-install"
-      - name: Build the Rust login service
-        run: cargo build --locked -p pqc-login
-      - name: Link independent C and C++ consumers from the relocated installation
+      - name: Upload the installed SDK
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-kit-windows-x64-msvc-${{ github.run_attempt }}
+          path: target/c-install/
+          if-no-files-found: error
+
+  consumers:
+    name: Verify downloaded SDK with C and C++
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the SDK by artifact ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pqc-windows-sdk
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Check the SDK layout
         run: |
-          Move-Item target/c-install target/c-relocated
+          $sdk = Join-Path $env:RUNNER_TEMP 'pqc-windows-sdk'
+          foreach ($file in @('bin/pqc_kit_ffi.dll', 'lib/pqc_kit_ffi.dll.lib', 'include/pqc_kit.h',
+                              'lib/cmake/PQCKit/PQCKitConfig.cmake', 'lib/cmake/PQCKit/PQCKitConfigVersion.cmake',
+                              'share/licenses/PQCKit/LICENSE')) {
+            if (!(Test-Path (Join-Path $sdk $file) -PathType Leaf)) {
+              throw "Missing SDK file $file"
+            }
+          }
+      - name: Build the Rust login service
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal &&
+          cargo build --locked -p pqc-login
+      - name: Link C and C++ against the downloaded SDK
+        run: |
           cmake -S c/tests -B target/c-consumers -G "Visual Studio 18 2026" -A x64 `
-            "-DCMAKE_PREFIX_PATH=$PWD/target/c-relocated" `
+            "-DPQCKit_DIR=$env:RUNNER_TEMP/pqc-windows-sdk/lib/cmake/PQCKit" `
             "-DPQC_LOGIN_SERVER=$PWD/target/debug/pqc-login.exe" &&
           cmake --build target/c-consumers --config Release --parallel
       - name: Run both crypto and HTTP login suites
-        run: ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error
+        run: |
+          $downloaded = (Get-FileHash "$env:RUNNER_TEMP/pqc-windows-sdk/bin/pqc_kit_ffi.dll").Hash
+          foreach ($client in @('pqc_c', 'pqc_cpp')) {
+            $linked = (Get-FileHash "target/c-consumers/$client/Release/pqc_kit_ffi.dll").Hash
+            if ($linked -ne $downloaded) {
+              throw "The DLL beside $client differs from the downloaded DLL"
+            }
+          }
+          ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error
