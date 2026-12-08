@@ -48,7 +48,7 @@ For device login, pass the raw challenge JSON and the account and audience from 
 
 ## Consumer tests · 利用側のテスト · 使用方测试
 
-The C and C++ consumers link to the installed package. To include the HTTP login test, build the Rust server and configure the tests with its executable path and Python 3 available.
+The C and C++ consumers link to the installed package. To include the HTTP login tests, build the Rust server and configure the tests with its executable path and Python 3 available.
 
 CとC++のテストはインストール済みのパッケージにリンクします。HTTPログインも検証する場合はRustサーバーをビルドし、実行ファイルのパスとPython 3を使用できる環境でテストを構成します。
 

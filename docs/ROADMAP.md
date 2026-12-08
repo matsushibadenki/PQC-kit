@@ -36,7 +36,7 @@ Local validation · 検証環境 · 验证环境 — Apple Silicon, macOS 27.2.1
 | Status | English | 日本語 | 简体中文 |
 | --- | --- | --- | --- |
 | 🟢 [Done] | Install a shared C ABI and a CMake package. C and C++ consumers linked against the relocated installation on macOS and Linux arm64. On both platforms the Rust HTTP service accepted a C++ device response, issued a usable session and rejected replay. | 共通C ABIの共有ライブラリをCMakeで導入可能。macOS・Linux arm64でインストール先を移動してCとC++の利用側をテスト。両環境でC++の端末応答をRust HTTPサービスが受理し、発行されたセッションの利用と再送拒否も確認。 | 提供共用 C ABI 动态库及 CMake 包。在 macOS 和 Linux arm64 上移动安装目录后验证了 C 与 C++ 接入。两个平台上的 Rust HTTP 服务均接受 C++ 设备应答，签发可用会话并拒绝重放。 |
-| ⭕️ [Pending] | Run the C and C++ consumers using a native Windows MSVC build. | WindowsのMSVCネイティブビルドでCとC++の利用側テストを実行。 | 在 Windows 上用 MSVC 原生构建并运行 C 与 C++ 使用方测试。 |
+| 🟢 [Done] | Windows Server 2025 x64 with MSVC 19.52 built the DLL and import library. Both C and C++ linked from the relocated installation, encrypted and decrypted data, verified signatures, and logged in to Rust. Both sessions worked and replay was rejected. [CI run](https://github.com/matsushibadenki/PQC-kit/actions/runs/47979690434) | Windows Server 2025 x64のMSVC 19.52でDLLとインポートライブラリをビルド。移動したインストール先からC・C++双方をリンクし、暗号化・復号、署名・検証、Rustへの端末ログインに成功。両方のセッションを利用でき、再送は拒否。 | 在 Windows Server 2025 x64 上使用 MSVC 19.52 构建 DLL 和导入库。C 与 C++ 均从移动后的安装目录链接，完成加密、解密、签名验证及 Rust 设备登录。两个会话均可用，重放均被拒绝。 |
 
 [C and C++ build and API · C・C++のビルドとAPI · C 与 C++ 构建及 API](C-CXX.md)
 
