@@ -38,7 +38,7 @@ jobs:
           python --version
       - name: Build and install the DLL and import library
         run: |
-          cmake -S c -B target/c-build -G "Visual Studio 17 2022" -A x64 &&
+          cmake -S c -B target/c-build -G "Visual Studio 18 2026" -A x64 &&
           cmake --build target/c-build --config Release --parallel &&
           cmake --install target/c-build --config Release --prefix "$PWD/target/c-install"
       - name: Build the Rust login service
@@ -46,7 +46,7 @@ jobs:
       - name: Link independent C and C++ consumers from the relocated installation
         run: |
           Move-Item target/c-install target/c-relocated
-          cmake -S c/tests -B target/c-consumers -G "Visual Studio 17 2022" -A x64 `
+          cmake -S c/tests -B target/c-consumers -G "Visual Studio 18 2026" -A x64 `
             "-DCMAKE_PREFIX_PATH=$PWD/target/c-relocated" `
             "-DPQC_LOGIN_SERVER=$PWD/target/debug/pqc-login.exe" &&
           cmake --build target/c-consumers --config Release --parallel

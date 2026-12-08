@@ -61,3 +61,26 @@ cmake -S c/tests -B target/c-consumers -DCMAKE_PREFIX_PATH="$PWD/target/c-instal
 cmake --build target/c-consumers --config Release
 ctest --test-dir target/c-consumers -C Release --output-on-failure
 ```
+
+### Windows x64 (MSVC)
+
+From PowerShell at the repository root, use the x64 Rust MSVC toolchain, Visual Studio 2026 with the C++ workload, CMake 4.2 or later and Python 3. This is the same build and test sequence used by the Windows job. [Windows workflow](../.github/workflows/windows-c-cxx.yml) · [Windows runner tools](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md)
+
+リポジトリのルートでPowerShellを開き、x64版Rust MSVCツールチェーン、C++ワークロード付きVisual Studio 2026、CMake 4.2以降、Python 3を使用します。WindowsのCIも同じ手順でビルド・検証します。[Windowsワークフロー](../.github/workflows/windows-c-cxx.yml)
+
+在仓库根目录打开 PowerShell，使用 x64 Rust MSVC 工具链、已安装 C++ 工作负载的 Visual Studio 2026、CMake 4.2 或更新版本和 Python 3。Windows CI 使用相同的构建和测试步骤。[Windows 工作流](../.github/workflows/windows-c-cxx.yml)
+
+```powershell
+$env:RUSTUP_TOOLCHAIN = '1.99.1-x86_64-pc-windows-msvc'
+$env:AWS_LC_SYS_PREBUILT_NASM = '1'
+rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+cmake -S c -B target/c-build -G "Visual Studio 18 2026" -A x64
+cmake --build target/c-build --config Release
+cmake --install target/c-build --config Release --prefix "$PWD/target/c-install"
+cargo build --locked -p pqc-login
+cmake -S c/tests -B target/c-consumers -G "Visual Studio 18 2026" -A x64 `
+  "-DCMAKE_PREFIX_PATH=$PWD/target/c-install" `
+  "-DPQC_LOGIN_SERVER=$PWD/target/debug/pqc-login.exe"
+cmake --build target/c-consumers --config Release
+ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error
+```
