@@ -30,10 +30,12 @@ set(fixtures "${CMAKE_CURRENT_SOURCE_DIR}/../../swift/Tests/PQCKitTests/Profile1
 add_test(NAME c_profile COMMAND pqc_c WORKING_DIRECTORY "${fixtures}")
 add_test(NAME cpp_profile COMMAND pqc_cpp)
 
-set(PQC_LOGIN_SERVER "" CACHE FILEPATH "Optional pqc-login executable for the C++ HTTP test")
+set(PQC_LOGIN_SERVER "" CACHE FILEPATH "Optional pqc-login executable for the HTTP login tests")
 if(PQC_LOGIN_SERVER)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME cpp_http_login COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/login.py"
-        "${PQC_LOGIN_SERVER}" "$<TARGET_FILE:pqc_cpp>" "${fixtures}")
-    set_tests_properties(cpp_http_login PROPERTIES TIMEOUT 25)
+    foreach(language IN ITEMS c cpp)
+        add_test(NAME ${language}_http_login COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/login.py"
+            "${PQC_LOGIN_SERVER}" "$<TARGET_FILE:pqc_${language}>" "${fixtures}")
+        set_tests_properties(${language}_http_login PROPERTIES TIMEOUT 25)
+    endforeach()
 endif()

@@ -1,5 +1,6 @@
 #include "pqc_kit.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,14 +12,20 @@
     } \
 } while (0)
 
+static pqc_kit_bytes read_bytes(FILE *file, uint8_t *storage, size_t capacity)
+{
+    size_t len = fread(storage, 1, capacity, file);
+    CHECK(!ferror(file) && len > 0 && fgetc(file) == EOF && !ferror(file));
+    return (pqc_kit_bytes){ storage, len };
+}
+
 static pqc_kit_bytes fixture(const char *name, uint8_t *storage, size_t capacity)
 {
     FILE *file = fopen(name, "rb");
     CHECK(file != NULL);
-    size_t len = fread(storage, 1, capacity, file);
-    CHECK(!ferror(file) && len > 0 && fgetc(file) == EOF && !ferror(file));
+    pqc_kit_bytes bytes = read_bytes(file, storage, capacity);
     CHECK(fclose(file) == 0);
-    return (pqc_kit_bytes){ storage, len };
+    return bytes;
 }
 
 static void expect_bytes(const pqc_kit_buffer *buffer, pqc_kit_bytes expected)
@@ -120,9 +127,34 @@ static void signatures(void)
     pqc_kit_signer_free(key);
 }
 
-int main(void)
+static int respond(const char *seed_path, const char *account, const char *audience)
+{
+    uint8_t seed_file[PQC_KIT_SIGNER_SEED_SIZE];
+    uint8_t challenge_body[8192];
+    pqc_kit_signer *signer = NULL;
+    pqc_kit_buffer *response = NULL;
+    CHECK(pqc_kit_signer_from_seed(fixture(seed_path, seed_file, sizeof seed_file), &signer) == PQC_KIT_OK);
+    pqc_kit_bytes challenge = read_bytes(stdin, challenge_body, sizeof challenge_body);
+    pqc_kit_status status = pqc_kit_respond(signer, challenge,
+        (pqc_kit_bytes){ (const uint8_t *)account, strlen(account) },
+        (pqc_kit_bytes){ (const uint8_t *)audience, strlen(audience) }, &response);
+    pqc_kit_signer_free(signer);
+    if (status != PQC_KIT_OK) {
+        fprintf(stderr, "PQC Kit returned %" PRId32 "\n", status);
+        return EXIT_FAILURE;
+    }
+    pqc_kit_bytes body = pqc_kit_buffer_view(response);
+    size_t written = fwrite(body.data, 1, body.len, stdout);
+    CHECK(written == body.len && fflush(stdout) == 0);
+    pqc_kit_buffer_free(response);
+    return EXIT_SUCCESS;
+}
+
+int main(int argc, char **argv)
 {
     CHECK(pqc_kit_abi_version() == PQC_KIT_ABI_VERSION);
+    if (argc == 4) return respond(argv[1], argv[2], argv[3]);
+    if (argc != 1) return 2;
     encryption();
     signatures();
     pqc_kit_recipient_free(NULL);

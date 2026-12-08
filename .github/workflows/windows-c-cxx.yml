@@ -1,0 +1,54 @@
+name: Windows MSVC C and C++
+
+on:
+  pull_request:
+    paths: &native_paths
+      - '.github/workflows/windows-c-cxx.yml'
+      - 'c/**'
+      - 'rust/**'
+      - 'login/**'
+      - 'swift/Tests/PQCKitTests/Profile1/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  push:
+    branches: [main]
+    paths: *native_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consumers:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and report build tools
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal &&
+          rustc -vV &&
+          cmake --version &&
+          python --version
+      - name: Build and install the DLL and import library
+        run: |
+          cmake -S c -B target/c-build -G "Visual Studio 17 2022" -A x64 &&
+          cmake --build target/c-build --config Release --parallel &&
+          cmake --install target/c-build --config Release --prefix "$PWD/target/c-install"
+      - name: Build the Rust login service
+        run: cargo build --locked -p pqc-login
+      - name: Link independent C and C++ consumers from the relocated installation
+        run: |
+          Move-Item target/c-install target/c-relocated
+          cmake -S c/tests -B target/c-consumers -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_PREFIX_PATH=$PWD/target/c-relocated" `
+            "-DPQC_LOGIN_SERVER=$PWD/target/debug/pqc-login.exe" &&
+          cmake --build target/c-consumers --config Release --parallel
+      - name: Run both crypto and HTTP login suites
+        run: ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error

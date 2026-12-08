@@ -1,4 +1,4 @@
-"""Verify a signature made by the installed C++ consumer against the Rust login service."""
+"""Verify a signature made by the installed C or C++ consumer against the Rust login service."""
 import hashlib
 import http.client
 import json
@@ -33,7 +33,7 @@ def check(condition, description):
 def main(server, client, fixtures):
     public_key = (fixtures / "signer.pub").read_bytes()
     seed = fixtures / "signer.seed"
-    account = "cxx-device"
+    account = "native-device"
     env = {name: value for name, value in os.environ.items() if not name.startswith("PQC_LOGIN_")}
     with tempfile.TemporaryDirectory() as temp:
         enrollment = Path(temp) / "enrolled.json"
@@ -54,10 +54,10 @@ def main(server, client, fixtures):
                         (command, b"[]", b"PQC Kit returned 6")):
                     rejection = subprocess.run(command_variant, input=invalid_json, capture_output=True, timeout=5)
                     check(rejection.returncode == 1 and not rejection.stdout and expected_error in rejection.stderr,
-                          "C++ consumer did not reject the invalid challenge or context")
+                          "Consumer did not reject the invalid challenge or context")
                 proof = subprocess.run(command, input=payload, stdout=subprocess.PIPE, check=True, timeout=5).stdout
                 status, _, grant = request(origin, "POST", "/login/verify", proof, attempt)
-                check(status == 200, "Rust refused the C++ response")
+                check(status == 200, "Rust refused the device response")
                 token = json.loads(grant)["access_token"]
                 status, _, profile = request(origin, "GET", "/me", token=token)
                 check(status == 200 and json.loads(profile)["account"] == account, "Session failed")
