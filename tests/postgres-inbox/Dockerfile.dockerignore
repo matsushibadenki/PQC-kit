@@ -29,3 +29,7 @@
 !android/native/Cargo.toml
 !android/native/src/
 !android/native/src/lib.rs
+!c/
+!c/Cargo.toml
+!c/src/
+!c/src/lib.rs

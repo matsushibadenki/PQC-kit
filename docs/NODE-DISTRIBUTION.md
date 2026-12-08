@@ -72,11 +72,11 @@ Actionsで候補のブランチまたはタグを選び、**Release candidate ve
 
 在 Actions 中选择候选分支或标签，运行 **Release candidate verification**。工作流使用 Node.js 20 和 24 测试五种原生归档，同时运行 macOS 互操作测试、iOS 模拟器测试、Linux 和 Windows WebView 测试，以及 PostgreSQL 收件箱的并发投递和崩溃恢复测试。全部通过后，下载 `pqc-verification-<commit>-<attempt>`，核对 `verification.json` 中的完整提交哈希。每个归档条目都包含下载链接、`.tgz` 的 SHA-256、两个 Node.js 版本及对应的运行记录链接。
 
-The `android` entry links to the arm64-v8a AAR and the build attempt that verified it. The record job downloads that artifact by ID and compares the SHA-256 of the AAR file with the build output. Extract the five `.tgz` files and `library-release.aar` from their linked artifacts into the directory containing `SHA256SUMS`, then run the command below. For one archive, use `test:packed` on its target platform with the digest from the record. Save the record and archives before the CI artifacts expire.
+The `android` entry links to the verified arm64-v8a AAR. The `windowsSdk` entry links to the Windows x64 MSVC SDK ZIP, its build attempt and the four C and C++ test results from the separate MSVC consumer job. The record job downloads both artifacts by ID and recomputes the SHA-256 of the AAR and the original SDK ZIP. Place those files and the five extracted `.tgz` files beside `SHA256SUMS` for the command below. Keep the SDK ZIP intact when checking its digest. Save the record and packages before the CI artifacts expire.
 
-`android` 欄にarm64-v8aのAARの取得先と検証したビルドへのリンクを記録します。記録ジョブは成果物IDでAARを取得し、ファイルのSHA-256をビルド時の値と照合します。各リンクから取り出した5個の `.tgz` と `library-release.aar` を `SHA256SUMS` と同じディレクトリに置き、次のコマンドで照合します。1件だけ確認する場合は、対象環境で記録のダイジェストを指定して `test:packed` を実行できます。CIの保存期限までに記録と配布物を保管してください。
+`android` 欄には検証済みarm64-v8a AARへのリンクが入ります。`windowsSdk` 欄にはWindows x64 MSVC SDKのZIPへのリンク、ビルドの試行、別のMSVCジョブで実行したC・C++の4テストの結果が入ります。記録ジョブは両成果物をIDで取得し、AARとSDKの元のZIPのSHA-256を再計算します。照合する際はこの2ファイルと各成果物から取り出した5個の `.tgz` を `SHA256SUMS` と同じディレクトリに置いてください。SDKのZIPは展開する前のファイルを使います。CIの保存期限までに記録と配布物を保管してください。
 
-`android` 字段包含 arm64-v8a AAR 的下载链接及验证该文件的构建记录。生成记录时会按制品 ID 下载 AAR，并将文件的 SHA-256 与构建时的值进行比对。从各自的制品中提取五个 `.tgz` 文件和 `library-release.aar`，放入 `SHA256SUMS` 所在目录，再执行以下命令。若只验证一个归档，可在对应平台使用记录中的摘要运行 `test:packed`。请在 CI 制品过期前保存记录和归档。
+`android` 字段包含已验证的 arm64-v8a AAR 链接。`windowsSdk` 字段包含 Windows x64 MSVC SDK ZIP 的链接、构建尝试，以及独立 MSVC 作业中的四项 C 与 C++ 测试结果。记录作业按制品 ID 下载两份制品，重新计算 AAR 和 SDK 原始 ZIP 的 SHA-256。校验时，将这两个文件和从各制品提取的五个 `.tgz` 文件放在 `SHA256SUMS` 所在目录。校验 SDK 摘要时使用未解压的 ZIP 文件。请在 CI 制品过期前保存记录和各安装包。
 
 ```sh
 shasum -a 256 -c SHA256SUMS
