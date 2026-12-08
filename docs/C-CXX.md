@@ -64,11 +64,17 @@ ctest --test-dir target/c-consumers -C Release --output-on-failure
 
 ### Windows x64 (MSVC)
 
-From PowerShell at the repository root, use the x64 Rust MSVC toolchain, Visual Studio 2026 with the C++ workload, CMake 4.2 or later and Python 3. This is the same build and test sequence used by the Windows job. [Windows workflow](../.github/workflows/windows-c-cxx.yml) · [Windows runner tools](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md)
+The Windows workflow publishes an archive named `pqc-kit-windows-x64-msvc-<attempt>`. Download it from a successful run and extract it. It contains the DLL in `bin`, the import library in `lib`, the header in `include`, the CMake package and the MIT license. Pass the extracted directory to the consumer as `CMAKE_PREFIX_PATH`. The separate MSVC test job downloads this archive by artifact ID and verifies its digest before linking. [Windows workflow runs](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
 
-リポジトリのルートでPowerShellを開き、x64版Rust MSVCツールチェーン、C++ワークロード付きVisual Studio 2026、CMake 4.2以降、Python 3を使用します。WindowsのCIも同じ手順でビルド・検証します。[Windowsワークフロー](../.github/workflows/windows-c-cxx.yml)
+Windowsワークフローの成功した実行から `pqc-kit-windows-x64-msvc-<attempt>` を取得し、展開します。成果物には `bin` のDLL、`lib` のインポートライブラリ、`include` のヘッダー、CMakeパッケージ、MITライセンスが入っています。展開先を利用側の `CMAKE_PREFIX_PATH` に指定します。検証用のMSVCジョブは成果物IDで取得し、ダイジェストを照合してからリンクします。[Windowsワークフローの実行結果](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
 
-在仓库根目录打开 PowerShell，使用 x64 Rust MSVC 工具链、已安装 C++ 工作负载的 Visual Studio 2026、CMake 4.2 或更新版本和 Python 3。Windows CI 使用相同的构建和测试步骤。[Windows 工作流](../.github/workflows/windows-c-cxx.yml)
+从成功的 Windows 工作流运行中下载 `pqc-kit-windows-x64-msvc-<attempt>` 并解压。归档包含 `bin` 中的 DLL、`lib` 中的导入库、`include` 中的头文件、CMake 包和 MIT 许可证。将解压目录设为使用方的 `CMAKE_PREFIX_PATH`。独立的 MSVC 测试作业按制品 ID 下载该归档，并在链接前校验摘要。[Windows 工作流运行记录](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
+
+To build and test from source, use PowerShell at the repository root with the x64 Rust MSVC toolchain, Visual Studio 2026 with the C++ workload, CMake 4.2 or later and Python 3. [Windows runner tools](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md)
+
+ソースからビルド・検証する場合は、リポジトリのルートでPowerShellを開き、x64版Rust MSVCツールチェーン、C++ワークロード付きVisual Studio 2026、CMake 4.2以降、Python 3を使用します。
+
+若从源码构建并测试，请在仓库根目录打开 PowerShell，使用 x64 Rust MSVC 工具链、已安装 C++ 工作负载的 Visual Studio 2026、CMake 4.2 或更新版本和 Python 3。
 
 ```powershell
 $env:RUSTUP_TOOLCHAIN = '1.99.1-x86_64-pc-windows-msvc'
