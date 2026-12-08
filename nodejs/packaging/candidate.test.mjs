@@ -15,6 +15,9 @@ const aar = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
 jobs.android = { result: 'success', outputs: {
   'artifact-id': '6', sha256: createHash('sha256').update(aar).digest('hex'), attempt: '1'
 } };
+const sdk = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x01]);
+const sdkTests = { c_profile: 'success', cpp_profile: 'success', c_http_login: 'success', cpp_http_login: 'success' };
+const sdkHash = createHash('sha256').update(sdk).digest('hex');
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
 
 function fixture(t) {
@@ -43,16 +46,23 @@ function fixture(t) {
   const androidDirectory = join(root, 'android artifact');
   mkdirSync(androidDirectory);
   writeFileSync(join(androidDirectory, 'library-release.aar'), aar);
-  return { directory, androidDirectory, root, run };
+  const windowsDirectory = join(root, 'Windows SDK artifact');
+  mkdirSync(windowsDirectory);
+  writeFileSync(join(windowsDirectory, 'sdk.zip'), sdk);
+  const consumer = { commit: run.commit, attempt: '2', artifactId: '7', sha256: sdkHash, tests: sdkTests };
+  const windows = { result: 'success', outputs: { 'artifact-id': '7', attempt: '1', sha256: sdkHash,
+    consumer: JSON.stringify(consumer) } };
+  const candidateJobs = { ...jobs, 'windows-sdk': windows };
+  return { directory, androidDirectory, windowsDirectory, root, run, candidateJobs, consumer, windows };
 }
 
-test('CLI links the AAR, five Node archives and ten successful consumer checks, including earlier attempts of the same run', t => {
-  const { directory, androidDirectory, root, run } = fixture(t);
+test('CLI links the Windows SDK, Android AAR, five Node archives and consumer test results', t => {
+  const { directory, androidDirectory, windowsDirectory, root, run, candidateJobs } = fixture(t);
   const output = join(root, 'result');
   const cli = fileURLToPath(new URL('candidate.mjs', import.meta.url));
-  execFileSync(process.execPath, [cli, directory, androidDirectory, output], { cwd: root, env: { ...process.env, GITHUB_SHA: run.commit,
+  execFileSync(process.execPath, [cli, directory, androidDirectory, windowsDirectory, output], { cwd: root, env: { ...process.env, GITHUB_SHA: run.commit,
     GITHUB_SERVER_URL: 'https://example.invalid', GITHUB_REPOSITORY: 'test/repo', GITHUB_RUN_ID: '42',
-    GITHUB_RUN_ATTEMPT: '2', PQC_JOB_RESULTS: JSON.stringify(jobs) } });
+    GITHUB_RUN_ATTEMPT: '2', PQC_JOB_RESULTS: JSON.stringify(candidateJobs) } });
   const report = JSON.parse(readFileSync(join(output, 'verification.json')));
   assert.deepEqual(report.archives.map(a => a.target), platforms);
   assert.equal(report.commit, run.commit);
@@ -61,9 +71,15 @@ test('CLI links the AAR, five Node archives and ten successful consumer checks, 
   assert.deepEqual(report.android, { target: 'arm64-v8a', filename: 'library-release.aar',
     artifactId: '6', sha256: jobs.android.outputs.sha256,
     artifactUrl: run.runUrl + '/artifacts/6', attemptUrl: run.runUrl + '/attempts/1' });
+  assert.equal(report.checks['windows-sdk'], 'success');
+  assert.deepEqual(report.windowsSdk, { target: 'x86_64-pc-windows-msvc',
+    filename: 'pqc-kit-windows-x64-msvc-1.zip', artifactId: '7', sha256: sdkHash,
+    artifactUrl: run.runUrl + '/artifacts/7', attemptUrl: run.runUrl + '/attempts/1',
+    consumer: { attemptUrl: run.runUrl + '/attempts/2', tests: sdkTests } });
   assert.equal(readFileSync(join(output, 'SHA256SUMS'), 'utf8'),
     report.archives.map(a => createHash('sha256').update(a.target).digest('hex') + '  ' + a.filename + '\n').join('')
-    + jobs.android.outputs.sha256 + '  library-release.aar\n');
+    + jobs.android.outputs.sha256 + '  library-release.aar\n'
+    + sdkHash + '  pqc-kit-windows-x64-msvc-1.zip\n');
   for (const archive of report.archives) {
     assert.equal(archive.artifactUrl, run.runUrl + '/artifacts/' + archive.artifactId);
     assert.deepEqual(archive.consumers.map(c => [c.node, c.attemptUrl]), [
@@ -73,30 +89,30 @@ test('CLI links the AAR, five Node archives and ten successful consumer checks, 
 });
 
 test('incomplete checks and receipts for the wrong source, runtime or archive fail closed', t => {
-  const { directory, androidDirectory, run } = fixture(t);
+  const { directory, androidDirectory, windowsDirectory, run, candidateJobs } = fixture(t);
   const path = join(directory, 'pqc-check-darwin-arm64-node24', 'receipt.json');
   const original = JSON.parse(readFileSync(path));
   for (const field of [{ commit: '0'.repeat(40) }, { runUrl: 'another run' }, { attempt: '3' },
     { artifactId: '55' }, { sha256: '0'.repeat(64) }, { archive: '../other.tgz' }, { node: '20.5.0' }]) {
     writeFileSync(path, JSON.stringify({ ...original, ...field }));
-    assert.throws(() => assemble(directory, androidDirectory, run, jobs), assert.AssertionError);
+    assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, candidateJobs), assert.AssertionError);
   }
   writeFileSync(path, JSON.stringify(original));
   for (const result of ['failure', 'cancelled', 'skipped']) {
-    assert.throws(() => assemble(directory, androidDirectory, run, { ...jobs, macos: { result } }), /required CI job/);
+    assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, { ...candidateJobs, macos: { result } }), /required CI job/);
   }
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
     const postgresJob = result ? { result } : undefined;
-    assert.throws(() => assemble(directory, androidDirectory, run, { ...jobs, 'postgres-inbox': postgresJob }),
+    assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, { ...candidateJobs, 'postgres-inbox': postgresJob }),
       /required CI job: postgres-inbox/);
   }
   rmSync(join(directory, 'pqc-check-win32-x64-node20'), { recursive: true });
-  assert.throws(() => assemble(directory, androidDirectory, run, jobs), /exactly ten/);
+  assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, candidateJobs), /exactly ten/);
 });
 
 test('Android requires a successful build and the exact verified AAR bytes', t => {
-  const { directory, androidDirectory, run } = fixture(t);
-  const check = android => assemble(directory, androidDirectory, run, { ...jobs, android });
+  const { directory, androidDirectory, windowsDirectory, run, candidateJobs } = fixture(t);
+  const check = android => assemble(directory, androidDirectory, windowsDirectory, run, { ...candidateJobs, android });
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
     assert.throws(() => check(result && { result }), /required CI job: android/);
   }
@@ -110,4 +126,22 @@ test('Android requires a successful build and the exact verified AAR bytes', t =
   assert.throws(() => check(jobs.android), /downloaded AAR differs/);
   rmSync(path);
   assert.throws(() => check(jobs.android), /expected the release AAR/);
+});
+
+test('Windows SDK requires both consumers and the exact downloaded ZIP', t => {
+  const { directory, androidDirectory, windowsDirectory, run, candidateJobs, consumer, windows } = fixture(t);
+  const check = job => assemble(directory, androidDirectory, windowsDirectory, run,
+    { ...candidateJobs, 'windows-sdk': job });
+  assert.throws(() => check({ result: 'failure' }), /required CI job: windows-sdk/);
+  for (const change of [
+    { commit: '0'.repeat(40) }, { artifactId: '8' }, { sha256: '0'.repeat(64) },
+    { attempt: '3' }, { tests: { ...sdkTests, cpp_http_login: 'failure' } },
+    { tests: { c_profile: 'success', c_http_login: 'success' } }
+  ]) {
+    assert.throws(() => check({ ...windows, outputs: {
+      ...windows.outputs, consumer: JSON.stringify({ ...consumer, ...change })
+    } }), assert.AssertionError);
+  }
+  writeFileSync(join(windowsDirectory, 'sdk.zip'), Buffer.concat([sdk, Buffer.from([0])]));
+  assert.throws(() => check(windows), /downloaded Windows SDK ZIP differs/);
 });

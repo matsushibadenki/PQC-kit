@@ -38,9 +38,9 @@ export function recordConsumer(path, sha256, artifactId, output) {
   writeFileSync(output, json({ ...run, target, node: process.versions.node, artifactId, archive, sha256 }));
 }
 
-export function assemble(directory, androidDirectory, run, jobs) {
+export function assemble(directory, androidDirectory, windowsDirectory, run, jobs) {
   const checks = {};
-  for (const name of ['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox', 'android']) {
+  for (const name of ['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox', 'android', 'windows-sdk']) {
     assert.equal(jobs[name]?.result, 'success', 'required CI job: ' + name);
     checks[name] = jobs[name].result;
   }
@@ -84,15 +84,45 @@ export function assemble(directory, androidDirectory, run, jobs) {
   assert.equal(digest, sha256, 'downloaded AAR differs from the verified Android build');
   const android = { target: 'arm64-v8a', filename: aar, sha256: digest, artifactId,
     artifactUrl: `${run.runUrl}/artifacts/${artifactId}`, attemptUrl: `${run.runUrl}/attempts/${attempt}` };
-  return { schemaVersion: 1, package: pkg.name, version: pkg.version, ...run, checks, archives, android };
+  ids.add(artifactId);
+  const windows = jobs['windows-sdk'].outputs;
+  const sdkId = windows['artifact-id'];
+  assert.match(sdkId, id);
+  assert.ok(!ids.has(sdkId), 'Windows SDK artifact ID reused by another package');
+  assert.match(windows.attempt, id);
+  assert.match(windows.sha256, hexDigest);
+  const consumer = JSON.parse(windows.consumer);
+  assert.equal(consumer.commit, run.commit, 'Windows SDK consumer source commit');
+  assert.equal(consumer.artifactId, sdkId, 'Windows SDK consumer artifact ID');
+  assert.equal(consumer.sha256, windows.sha256, 'Windows SDK consumer SHA-256');
+  assert.match(consumer.attempt, id);
+  assert.ok(BigInt(windows.attempt) <= BigInt(consumer.attempt)
+    && BigInt(consumer.attempt) <= BigInt(run.attempt), 'invalid Windows SDK attempt order');
+  const tests = { c_profile: 'success', cpp_profile: 'success', c_http_login: 'success', cpp_http_login: 'success' };
+  assert.deepEqual(consumer.tests, tests, 'expected all four Windows SDK tests to pass');
+  const files = readdirSync(windowsDirectory, { withFileTypes: true });
+  assert.ok(files.length === 1 && files[0].isFile(), 'expected one Windows SDK ZIP');
+  const zip = readFileSync(join(windowsDirectory, files[0].name));
+  assert.equal(zip.subarray(0, 4).toString('hex'), '504b0304', 'expected the original Windows SDK ZIP bytes');
+  const sdkDigest = createHash('sha256').update(zip).digest('hex');
+  assert.equal(sdkDigest, windows.sha256, 'downloaded Windows SDK ZIP differs from the verified build');
+  const windowsSdk = {
+    target: 'x86_64-pc-windows-msvc', filename: `pqc-kit-windows-x64-msvc-${windows.attempt}.zip`,
+    artifactId: sdkId, sha256: sdkDigest, artifactUrl: `${run.runUrl}/artifacts/${sdkId}`,
+    attemptUrl: `${run.runUrl}/attempts/${windows.attempt}`,
+    consumer: { attemptUrl: `${run.runUrl}/attempts/${consumer.attempt}`, tests }
+  };
+  return { schemaVersion: 1, package: pkg.name, version: pkg.version, ...run, checks, archives, android, windowsSdk };
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const [directory, androidDirectory, output] = process.argv.slice(2);
-  if (process.argv.length !== 5) throw new Error('Usage: node candidate.mjs RECEIPTS ANDROID_ARTIFACT_DIR OUTPUT_DIR');
-  const report = assemble(directory, androidDirectory, context(), JSON.parse(process.env.PQC_JOB_RESULTS));
+  const [directory, androidDirectory, windowsDirectory, output] = process.argv.slice(2);
+  if (process.argv.length !== 6) {
+    throw new Error('Usage: node candidate.mjs RECEIPTS ANDROID_ARTIFACT_DIR WINDOWS_ARTIFACT_DIR OUTPUT_DIR');
+  }
+  const report = assemble(directory, androidDirectory, windowsDirectory, context(), JSON.parse(process.env.PQC_JOB_RESULTS));
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'verification.json'), json(report));
-  const packages = [...report.archives, report.android];
+  const packages = [...report.archives, report.android, report.windowsSdk];
   writeFileSync(join(output, 'SHA256SUMS'), packages.map(a => a.sha256 + '  ' + a.filename + '\n').join(''));
 }

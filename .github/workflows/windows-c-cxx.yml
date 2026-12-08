@@ -14,6 +14,20 @@ on:
     branches: [main]
     paths: *native_paths
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact-id:
+        description: Published Windows SDK ZIP artifact ID
+        value: ${{ jobs.package.outputs.artifact-id }}
+      sha256:
+        description: SHA-256 of the published SDK ZIP
+        value: ${{ jobs.package.outputs.sha256 }}
+      attempt:
+        description: Attempt that produced the SDK
+        value: ${{ jobs.package.outputs.attempt }}
+      consumer:
+        description: CTest results from the separate MSVC consumer job
+        value: ${{ jobs.consumers.outputs.consumer }}
 
 permissions:
   contents: read
@@ -29,6 +43,8 @@ jobs:
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ steps.install.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,10 +55,13 @@ jobs:
           rustc -vV &&
           cmake --version
       - name: Build and install the DLL and import library
+        id: install
         run: |
           cmake -S c -B target/c-build -G "Visual Studio 18 2026" -A x64 &&
           cmake --build target/c-build --config Release --parallel &&
           cmake --install target/c-build --config Release --prefix "$PWD/target/c-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "attempt=$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
       - name: Upload the installed SDK
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -58,6 +77,8 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
+    outputs:
+      consumer: ${{ steps.results.outputs.consumer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,4 +119,32 @@ jobs:
               throw "The DLL beside $client differs from the downloaded DLL"
             }
           }
-          ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error
+          ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error `
+            --output-junit "$env:RUNNER_TEMP/pqc-windows-tests.xml"
+      - name: Record C and C++ test results
+        id: results
+        env:
+          SDK_ARTIFACT_ID: ${{ needs.package.outputs.artifact-id }}
+          SDK_SHA256: ${{ needs.package.outputs.sha256 }}
+        run: |
+          [xml]$results = Get-Content -Raw "$env:RUNNER_TEMP/pqc-windows-tests.xml"
+          $tests = @{}
+          foreach ($test in $results.testsuite.testcase) {
+            $name = $test.GetAttribute('name')
+            if ($test.GetAttribute('status') -ne 'run' -or $test.failure -or $test.error -or $test.skipped) {
+              throw "Expected a passing CTest result for $name"
+            }
+            $tests.Add($name, 'success')
+          }
+          $expected = @('c_profile', 'cpp_profile', 'c_http_login', 'cpp_http_login')
+          if (Compare-Object $expected @($tests.Keys)) {
+            throw 'Expected all four C and C++ tests'
+          }
+          $consumer = @{
+            commit = $env:GITHUB_SHA
+            attempt = $env:GITHUB_RUN_ATTEMPT
+            artifactId = $env:SDK_ARTIFACT_ID
+            sha256 = $env:SDK_SHA256
+            tests = $tests
+          } | ConvertTo-Json -Compress
+          "consumer=$consumer" >> $env:GITHUB_OUTPUT
