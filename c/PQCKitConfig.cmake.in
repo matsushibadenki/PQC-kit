@@ -1,0 +1,15 @@
+@PACKAGE_INIT@
+
+if(NOT TARGET PQCKit::PQCKit)
+    set_and_check(PQCKit_LIBRARY "@PACKAGE_library_destination@/@library@")
+    set_and_check(PQCKit_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+    add_library(PQCKit::PQCKit SHARED IMPORTED)
+    set_target_properties(PQCKit::PQCKit PROPERTIES
+        IMPORTED_LOCATION "${PQCKit_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${PQCKit_INCLUDE_DIR}"
+    )
+    if(WIN32)
+        set_and_check(PQCKit_IMPORT_LIBRARY "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@import_library@")
+        set_target_properties(PQCKit::PQCKit PROPERTIES IMPORTED_IMPLIB "${PQCKit_IMPORT_LIBRARY}")
+    endif()
+endif()

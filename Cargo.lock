@@ -2954,6 +2954,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqc-kit-ffi"
+version = "0.1.0"
+dependencies = [
+ "pqc-kit",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "pqc-kit-node"
 version = "0.1.0"
 dependencies = [

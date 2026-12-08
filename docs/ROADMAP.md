@@ -31,6 +31,15 @@ Local validation · 検証環境 · 验证环境 — Apple Silicon, macOS 27.2.1
 
 [X-Wing revision comparison · X-Wing改訂比較 · X-Wing 草案对比](XWING-REVISIONS.md)
 
+## C and C++ support · C・C++対応 · C 与 C++ 支持
+
+| Status | English | 日本語 | 简体中文 |
+| --- | --- | --- | --- |
+| 🟢 [Done] | Install a shared C ABI and a CMake package. C and C++ consumers linked against the relocated installation on macOS and Linux arm64. On both platforms the Rust HTTP service accepted a C++ device response, issued a usable session and rejected replay. | 共通C ABIの共有ライブラリをCMakeで導入可能。macOS・Linux arm64でインストール先を移動してCとC++の利用側をテスト。両環境でC++の端末応答をRust HTTPサービスが受理し、発行されたセッションの利用と再送拒否も確認。 | 提供共用 C ABI 动态库及 CMake 包。在 macOS 和 Linux arm64 上移动安装目录后验证了 C 与 C++ 接入。两个平台上的 Rust HTTP 服务均接受 C++ 设备应答，签发可用会话并拒绝重放。 |
+| ⭕️ [Pending] | Run the C and C++ consumers using a native Windows MSVC build. | WindowsのMSVCネイティブビルドでCとC++の利用側テストを実行。 | 在 Windows 上用 MSVC 原生构建并运行 C 与 C++ 使用方测试。 |
+
+[C and C++ build and API · C・C++のビルドとAPI · C 与 C++ 构建及 API](C-CXX.md)
+
 ## Android Java support · Android向けJava対応 · Android Java 支持
 
 | Status | English | 日本語 | 简体中文 |

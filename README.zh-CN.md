@@ -4,7 +4,7 @@ PQC Kit 是一个密码学库，让使用不同语言开发的应用和服务器
 
 [English](README.md) · [日本語](README.ja.md) · 简体中文
 
-可以在 Swift 中加密消息，在 Node.js 中解密，也可以在 Rust 中签名，由 iOS 应用验证。包含 Android Java 在内的五个软件包共用一种二进制格式。加密采用 X-Wing（ML-KEM-768 与 X25519）、HKDF-SHA384 和 AES-256-GCM。验证签名时，Ed25519 和 ML-DSA-65 必须同时通过。
+可以在 Swift 中加密消息，在 Node.js 中解密，也可以在 Rust 中签名，由 iOS 应用验证。包括 Android Java、C 和 C++ 在内的各软件包共用一种二进制格式。加密采用 X-Wing（ML-KEM-768 与 X25519）、HKDF-SHA384 和 AES-256-GCM。验证签名时，Ed25519 和 ML-DSA-65 必须同时通过。
 
 轮换接收密钥时，可通过密钥环发布当前公钥，同时用保留的旧密钥解密历史消息。
 
@@ -17,6 +17,7 @@ flowchart TD
     Swift["Swift · PQCKit"] --> Apple["Apple CryptoKit"]
     Node["Node.js<br/>Node-API"] --> Rust["Rust · pqc-kit"]
     Android["Android Java · JNI"] --> Rust
+    Native["C / C++ · C ABI"] --> Rust
     App["Rust API"] --> Rust
     View["Tauri 2 WebView"] -->|"命令和文档句柄"| Plugin["Rust 插件<br/>保存文档和密钥"]
     Plugin -->|"应答返回调用方"| View
@@ -48,6 +49,7 @@ sequenceDiagram
 | [Android Java](android/) | 将 arm64-v8a AAR 作为文件依赖引入。[构建步骤、Java API 与 Keystore 存储](docs/ANDROID.md) |
 | [Node.js](nodejs/) | 用 npm 安装与操作系统和 Node.js CPU 架构匹配的归档，内含 TypeScript 声明。 |
 | [Rust](rust/) | 在 Cargo 中将 `pqc-kit` 添加为本地路径依赖。 |
+| [C 与 C++](c/) | 包含 `pqc_kit.h`，通过 CMake 链接共享库。[构建步骤与 API](docs/C-CXX.md) |
 | [Tauri 2](tauri2/) | 注册 Rust 插件，向所选 WebView 授予命令权限。前端通过句柄操作保存在 Rust 中的文档。 |
 
 准备好 Rust 和 C 构建工具后，在仓库根目录运行以下命令即可生成经过验证的归档。使用方只需 Node.js 和 npm。[安装说明](docs/NODE-DISTRIBUTION.md)
