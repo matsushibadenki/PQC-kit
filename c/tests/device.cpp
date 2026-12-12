@@ -1,4 +1,5 @@
 #include <pqc_kit.h>
+#include "approval.h"
 
 #include <cstring>
 #include <fstream>
@@ -61,16 +62,27 @@ static void sign_and_verify()
     check(pqc_kit_verify(pqc_kit_buffer_view(public_key.get()), message, pqc_kit_buffer_view(signature.get())));
 }
 
-static void respond(const char *fixture_path, std::string_view account, std::string_view audience)
+static void respond(const char *fixture_path, std::string_view account, std::string_view audience,
+                    const char *public_path)
 {
-    std::ifstream seed_file(fixture_path, std::ios::binary);
-    const std::string fixture_seed{std::istreambuf_iterator<char>(seed_file), {}};
-    pqc_kit_signer *raw = nullptr;
-    check(pqc_kit_signer_from_seed(bytes(fixture_seed), &raw));
-    Signer signer(raw, pqc_kit_signer_free);
     const std::string challenge{std::istreambuf_iterator<char>(std::cin), {}};
     pqc_kit_buffer *out = nullptr;
-    check(pqc_kit_respond(signer.get(), bytes(challenge), bytes(account), bytes(audience), &out));
+    if (public_path) {
+        std::ifstream file(public_path, std::ios::binary);
+        const std::string key{std::istreambuf_iterator<char>(file), {}};
+        pqc_kit_buffer *raw_id = nullptr;
+        check(pqc_kit_signer_key_id(bytes(key), &raw_id));
+        Buffer id(raw_id, pqc_kit_buffer_free);
+        check(approved_response(fixture_path, bytes(challenge), bytes(account), bytes(audience),
+                                pqc_kit_buffer_view(id.get()), &out));
+    } else {
+        std::ifstream seed_file(fixture_path, std::ios::binary);
+        const std::string fixture_seed{std::istreambuf_iterator<char>(seed_file), {}};
+        pqc_kit_signer *raw = nullptr;
+        check(pqc_kit_signer_from_seed(bytes(fixture_seed), &raw));
+        Signer signer(raw, pqc_kit_signer_free);
+        check(pqc_kit_respond(signer.get(), bytes(challenge), bytes(account), bytes(audience), &out));
+    }
     Buffer response(out, pqc_kit_buffer_free);
     const auto body = pqc_kit_buffer_view(response.get());
     std::cout.write(reinterpret_cast<const char *>(body.data), static_cast<std::streamsize>(body.len));
@@ -81,8 +93,8 @@ int main(int argc, char **argv)
 {
     try {
         if (pqc_kit_abi_version() != PQC_KIT_ABI_VERSION) throw std::runtime_error("C ABI version mismatch");
-        if (argc == 4) {
-            respond(argv[1], argv[2], argv[3]);
+        if (argc == 4 || argc == 5) {
+            respond(argv[1], argv[2], argv[3], argv[4]);
         } else if (argc == 1) {
             encrypt_and_decrypt();
             sign_and_verify();

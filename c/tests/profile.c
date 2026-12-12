@@ -1,4 +1,5 @@
 #include "pqc_kit.h"
+#include "approval.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -127,18 +128,27 @@ static void signatures(void)
     pqc_kit_signer_free(key);
 }
 
-static int respond(const char *seed_path, const char *account, const char *audience)
+static int respond(const char *seed_path, const char *account, const char *audience, const char *public_path)
 {
-    uint8_t seed_file[PQC_KIT_SIGNER_SEED_SIZE];
     uint8_t challenge_body[8192];
-    pqc_kit_signer *signer = NULL;
     pqc_kit_buffer *response = NULL;
-    CHECK(pqc_kit_signer_from_seed(fixture(seed_path, seed_file, sizeof seed_file), &signer) == PQC_KIT_OK);
     pqc_kit_bytes challenge = read_bytes(stdin, challenge_body, sizeof challenge_body);
-    pqc_kit_status status = pqc_kit_respond(signer, challenge,
-        (pqc_kit_bytes){ (const uint8_t *)account, strlen(account) },
-        (pqc_kit_bytes){ (const uint8_t *)audience, strlen(audience) }, &response);
-    pqc_kit_signer_free(signer);
+    pqc_kit_bytes user = { (const uint8_t *)account, strlen(account) };
+    pqc_kit_bytes service = { (const uint8_t *)audience, strlen(audience) };
+    pqc_kit_status status;
+    if (public_path) {
+        uint8_t public_file[1984];
+        pqc_kit_buffer *id = NULL;
+        CHECK(pqc_kit_signer_key_id(fixture(public_path, public_file, sizeof public_file), &id) == PQC_KIT_OK);
+        status = approved_response(seed_path, challenge, user, service, pqc_kit_buffer_view(id), &response);
+        pqc_kit_buffer_free(id);
+    } else {
+        uint8_t seed_file[PQC_KIT_SIGNER_SEED_SIZE];
+        pqc_kit_signer *signer = NULL;
+        CHECK(pqc_kit_signer_from_seed(fixture(seed_path, seed_file, sizeof seed_file), &signer) == PQC_KIT_OK);
+        status = pqc_kit_respond(signer, challenge, user, service, &response);
+        pqc_kit_signer_free(signer);
+    }
     if (status != PQC_KIT_OK) {
         fprintf(stderr, "PQC Kit returned %" PRId32 "\n", status);
         return EXIT_FAILURE;
@@ -153,7 +163,7 @@ static int respond(const char *seed_path, const char *account, const char *audie
 int main(int argc, char **argv)
 {
     CHECK(pqc_kit_abi_version() == PQC_KIT_ABI_VERSION);
-    if (argc == 4) return respond(argv[1], argv[2], argv[3]);
+    if (argc == 4 || argc == 5) return respond(argv[1], argv[2], argv[3], argv[4]);
     if (argc != 1) return 2;
     encryption();
     signatures();

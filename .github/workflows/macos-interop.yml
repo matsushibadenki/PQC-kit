@@ -9,6 +9,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust/**'
+      - 'c/**'
       - 'login/**'
       - 'swift/**'
       - 'nodejs/**'
@@ -68,10 +69,22 @@ jobs:
           cargo test --locked -p pqc-login
           cargo build --locked -p pqc-login
           node --test login/login.test.mjs
+      - name: Test the installed C and C++ SDK and per-login approval
+        run: |
+          cmake -S c -B target/c-build -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/pqc-sdk"
+          cmake --build target/c-build --config Release
+          cmake --install target/c-build --config Release
+          cmake -S c/tests -B target/c-consumers \
+            -DPQCKit_DIR="$RUNNER_TEMP/pqc-sdk/lib/cmake/PQCKit" \
+            -DPQC_LOGIN_SERVER="$PWD/target/debug/pqc-login"
+          cmake --build target/c-consumers --config Release
+          ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error
       - name: Test Swift X-Wing vectors and exchange with Node
         run: node tests/interop.mjs
       - name: Authenticate Swift device responses in a live Rust login
         run: cargo test --locked -p pqc-kit --test device_auth swift_client_exchange -- --ignored --exact
+      - name: Test single-use Tauri approval and document handles
+        run: cargo test --locked -p tauri-plugin-pqc-kit --test commands
       - name: Check document handle isolation in two WKWebViews
         working-directory: tests/tauri-webview
         run: |

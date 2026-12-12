@@ -4,6 +4,7 @@ use pqc_kit::{
     device_auth::{AuthError, Challenge},
 };
 use std::{
+    ffi::c_void,
     panic::{UnwindSafe, catch_unwind},
     ptr, slice,
 };
@@ -41,6 +42,8 @@ enum Status {
     Rejected = 5,
     InvalidChallenge = 6,
     InternalError = 7,
+    UserCancelled = 8,
+    CredentialUnavailable = 9,
 }
 
 impl From<Error> for Status {
@@ -236,6 +239,30 @@ unsafe extern "C" fn pqc_kit_signer_key_id(public_key: Bytes, out: *mut *mut Buf
     }
 }
 
+// Own the parsed challenge before invoking host code. A prompt must not
+// change the challenge being signed or require re-reading caller memory.
+unsafe fn login_challenge(
+    json: Bytes,
+    account: Bytes,
+    audience: Bytes,
+) -> Result<Challenge, Status> {
+    let account =
+        str::from_utf8(unsafe { account.as_slice()? }).map_err(|_| Status::InvalidArgument)?;
+    let audience =
+        str::from_utf8(unsafe { audience.as_slice()? }).map_err(|_| Status::InvalidArgument)?;
+    let challenge = Challenge::from_json(unsafe { json.as_slice()? })?;
+    if challenge.account != account || challenge.audience != audience {
+        return Err(Status::Rejected);
+    }
+    Ok(challenge)
+}
+
+fn login_response(challenge: &Challenge, signer: &Signer) -> Result<Vec<u8>, Status> {
+    // respond checks the actual restored key against the challenge key ID.
+    let response = challenge.respond(signer, &challenge.account, &challenge.audience)?;
+    serde_json::to_vec(&response).map_err(|_| Status::InternalError)
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pqc_kit_respond(
     key: *const Signer,
@@ -247,13 +274,45 @@ unsafe extern "C" fn pqc_kit_respond(
     unsafe {
         store_buffer(out, || {
             let signer = borrow(key)?;
-            let account =
-                str::from_utf8(account.as_slice()?).map_err(|_| Status::InvalidArgument)?;
-            let audience =
-                str::from_utf8(audience.as_slice()?).map_err(|_| Status::InvalidArgument)?;
-            let challenge = Challenge::from_json(challenge.as_slice()?)?;
-            let response = challenge.respond(signer, account, audience)?;
-            serde_json::to_vec(&response).map_err(|_| Status::InternalError)
+            login_response(&login_challenge(challenge, account, audience)?, signer)
+        })
+    }
+}
+
+// Use a raw integer for the callback result. Foreign code may return any
+// int32_t, including values that are not valid Rust enum discriminants.
+type LoginApproval = unsafe extern "C" fn(*mut c_void, *mut u8) -> i32;
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pqc_kit_respond_with_approval(
+    challenge: Bytes,
+    account: Bytes,
+    audience: Bytes,
+    key_id: Bytes,
+    approve: Option<LoginApproval>,
+    context: *mut c_void,
+    out: *mut *mut Buffer,
+) -> Status {
+    unsafe {
+        store_buffer(out, || {
+            let approve = approve.ok_or(Status::InvalidArgument)?;
+            let challenge = login_challenge(challenge, account, audience)?;
+            if key_id.as_slice()? != challenge.key_id {
+                return Err(Status::Rejected);
+            }
+            // Validate version, field sizes and lifetime before any key access.
+            challenge.signing_bytes()?;
+            let signer = {
+                let mut seed = Zeroizing::new([0u8; 64]);
+                match approve(context, seed.as_mut_ptr()) {
+                    code if code == Status::Ok as i32 => Signer::from_seed(&seed[..])?,
+                    code if code == Status::UserCancelled as i32 => {
+                        return Err(Status::UserCancelled);
+                    }
+                    _ => return Err(Status::CredentialUnavailable),
+                }
+            };
+            login_response(&challenge, &signer)
         })
     }
 }

@@ -21,7 +21,9 @@ enum {
     PQC_KIT_CRYPTO_FAILURE = 4,
     PQC_KIT_REJECTED = 5,
     PQC_KIT_INVALID_CHALLENGE = 6,
-    PQC_KIT_INTERNAL_ERROR = 7
+    PQC_KIT_INTERNAL_ERROR = 7,
+    PQC_KIT_USER_CANCELLED = 8,
+    PQC_KIT_CREDENTIAL_UNAVAILABLE = 9
 };
 
 typedef struct pqc_kit_bytes {
@@ -68,6 +70,23 @@ pqc_kit_status pqc_kit_signer_key_id(pqc_kit_bytes public_key, pqc_kit_buffer **
  */
 pqc_kit_status pqc_kit_respond(const pqc_kit_signer *key, pqc_kit_bytes challenge,
                               pqc_kit_bytes account, pqc_kit_bytes audience, pqc_kit_buffer **out);
+
+/* Request fresh OS approval for this login and write exactly 64 bytes into
+ * seed only on approval. Return PQC_KIT_OK, PQC_KIT_USER_CANCELLED or
+ * PQC_KIT_CREDENTIAL_UNAVAILABLE. Never retain seed, throw or longjmp.
+ * The host owns context and must clear any copies it makes.
+ */
+typedef pqc_kit_status (*pqc_kit_login_approval)(
+    void *context, uint8_t seed[PQC_KIT_SIGNER_SEED_SIZE]);
+
+/* Supply the full 32-byte signing key ID from trusted local enrollment.
+ * After validating the challenge and local context, calls approve once,
+ * synchronously on the calling thread. No signer or approval is retained.
+ * The server remains responsible for expiry and one-time use.
+ */
+pqc_kit_status pqc_kit_respond_with_approval(
+    pqc_kit_bytes challenge, pqc_kit_bytes account, pqc_kit_bytes audience,
+    pqc_kit_bytes key_id, pqc_kit_login_approval approve, void *context, pqc_kit_buffer **out);
 
 /* A read-only view valid until buffer_free. Empty views have data == NULL.
  * Freeing the owner clears its Rust allocation. Protect any copies you make.
