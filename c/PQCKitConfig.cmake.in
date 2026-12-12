@@ -20,6 +20,6 @@ if(WIN32 AND NOT TARGET PQCKit::WindowsLogin)
     set_target_properties(PQCKit::WindowsLogin PROPERTIES
         IMPORTED_LOCATION "${PQCKit_WINDOWS_LOGIN}"
         IMPORTED_LINK_INTERFACE_LANGUAGES CXX
-        INTERFACE_LINK_LIBRARIES "PQCKit::PQCKit;crypt32;advapi32;user32;runtimeobject"
+        INTERFACE_LINK_LIBRARIES "PQCKit::PQCKit;crypt32;advapi32;user32;windowsapp"
     )
 endif()

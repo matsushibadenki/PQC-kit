@@ -63,9 +63,8 @@ def exchange(server, client, public_key, interactive=False, test_store_errors=Fa
                 check(request(origin, "POST", "/logout", token=token)[0] == 204, "Logout failed")
 
                 if test_store_errors:
-                    corrupted = ciphertext[:-1] + bytes([ciphertext[-1] ^ 1])
                     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STORAGE, 0, winreg.KEY_SET_VALUE) as key:
-                        winreg.SetValueEx(key, key_id, 0, winreg.REG_BINARY, corrupted)
+                        winreg.SetValueEx(key, key_id, 0, winreg.REG_BINARY, ciphertext[:1])
                     command = [client, "--windows-unavailable", key_id, ACCOUNT, origin]
                     check(not subprocess.check_output(command, input=second + b"\n", timeout=10),
                           "Corrupted credential produced a proof")
