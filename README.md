@@ -8,7 +8,7 @@ Encrypt a message for a recipient or verify who signed it from Swift, Android Ja
 
 A recipient keyring publishes the current public key and opens messages for retained keys after rotation.
 
-To log in with an enrolled device, use the Rust HTTP service with the Node.js CLI or the Swift Keychain client. [Device login quick start](docs/LOGIN.md)
+For [device login](docs/LOGIN.md), start the Rust HTTP service and try the Node.js development CLI. The [Swift Keychain](docs/SWIFT-KEYCHAIN.md) and [Android Keystore](docs/ANDROID.md#device-login) clients request OS verification for each login. [C and C++ hosts](docs/C-CXX.md#login-approval) can supply their own approval callback and HTTP client.
 
 ## How the packages fit together
 

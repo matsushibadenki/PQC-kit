@@ -46,6 +46,33 @@ For device login, pass the raw challenge JSON and the account and audience from 
 
 设备登录时传入原始挑战 JSON，以及可信本地配置中的账户和受众。将返回的 JSON 提交至签发挑战的登录尝试。Rust 服务负责检查有效期、防止重放和管理会话。[HTTP 登录](LOGIN.md)
 
+<a id="login-approval"></a>
+## Per-login approval · ログインごとの承認 · 逐次登录授权
+
+`pqc_kit_respond_with_approval` takes the account, service origin and full 32-byte key ID from trusted local enrollment. It checks the challenge against them and validates the v1 format and 120-second interval before calling the host. The host must obtain fresh OS approval and unlock the seed for this request. The SDK provides no OS prompt or storage. Use a dedicated login key. The low-level `pqc_kit_respond` accepts a reusable signer without prompting.
+
+`pqc_kit_respond_with_approval` には、端末の信頼できる登録情報からアカウント、サービスのオリジン、32バイトの完全な鍵IDを渡します。SDKはこれらの一致、v1形式、発行から期限までの間隔が120秒であることを確認してから、アプリを呼び出します。アプリ側でOSの本人確認とシードの保護・復元を実装し、毎回承認を求めてください。鍵はログイン専用にします。既存の `pqc_kit_respond` は保持中の署名鍵を承認なしで使える低レベルAPIです。
+
+调用 `pqc_kit_respond_with_approval` 时，请从可信的本地登记信息读取账户、服务源和完整的 32 字节密钥 ID。SDK 核对这些信息、v1 格式及签发至到期的 120 秒间隔后才调用应用。应用负责安全存储种子，每次通过系统验证身份后再解锁种子。请使用登录专用密钥。底层 `pqc_kit_respond` 可直接使用已加载的签名密钥，无需再次授权。
+
+```c
+/* Host implementation uses context to identify the trusted account and key. */
+pqc_kit_status approve_login(void *context, uint8_t seed[PQC_KIT_SIGNER_SEED_SIZE]);
+
+pqc_kit_status answer(pqc_kit_bytes body, pqc_kit_bytes account, pqc_kit_bytes origin,
+                      pqc_kit_bytes key_id, void *context, pqc_kit_buffer **response)
+{
+    return pqc_kit_respond_with_approval(body, account, origin, key_id,
+                                         approve_login, context, response);
+}
+```
+
+The synchronous callback writes exactly 64 bytes on approval and returns `PQC_KIT_OK`. Return `PQC_KIT_USER_CANCELLED` on cancellation. Any other failure becomes `PQC_KIT_CREDENTIAL_UNAVAILABLE`. Never keep the seed pointer or let a C++ exception cross the callback. Rust clears the temporary seed buffer on return from key restoration or failure, checks the restored key ID and drops the signer within the call. Send only a successful response, then free it. The server enforces expiry and replay protection.
+
+同期コールバックは承認時に64バイトを書き込み、`PQC_KIT_OK` を返します。取消時は `PQC_KIT_USER_CANCELLED` を返し、それ以外のコールバック失敗は `PQC_KIT_CREDENTIAL_UNAVAILABLE` になります。ポインタを保持せず、C++例外はコールバック内で処理してください。Rustは鍵の復元後または失敗時に一時シードを消去し、復元した鍵のIDを照合します。署名鍵の寿命はこの呼び出しに限られます。成功時のみ応答を送信し、バッファを解放します。期限判定と再送拒否はサーバーが行います。
+
+同步回调在授权后写入恰好 64 字节，返回 `PQC_KIT_OK`。取消时返回 `PQC_KIT_USER_CANCELLED`，其余回调失败均映射为 `PQC_KIT_CREDENTIAL_UNAVAILABLE`。不得保留种子指针，C++ 异常须在回调内处理。Rust 在恢复密钥后或失败时清除临时种子，核对恢复的密钥 ID，并在本次调用内释放签名密钥。仅在成功时发送应答，随后释放缓冲区。服务端负责检查到期时间和防重放。
+
 ## Consumer tests · 利用側のテスト · 使用方测试
 
 The C and C++ consumers link to the installed package. To include the HTTP login tests, build the Rust server and configure the tests with its executable path and Python 3 available.

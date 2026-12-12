@@ -8,7 +8,7 @@ PQC Kit 是一个密码学库，让使用不同语言开发的应用和服务器
 
 轮换接收密钥时，可通过密钥环发布当前公钥，同时用保留的旧密钥解密历史消息。
 
-要使用已登记设备进行无密码登录，可将 Rust HTTP 服务与 Node.js CLI 或 Swift 钥匙串客户端配合使用。[设备登录快速入门](docs/LOGIN.md)
+可通过 Rust HTTP 服务和开发用 Node.js 命令行客户端体验[设备登录](docs/LOGIN.md)。[Swift 钥匙串](docs/SWIFT-KEYCHAIN.md)和 [Android Keystore](docs/ANDROID.md#device-login) 客户端每次登录都要求系统验证身份。[C 和 C++](docs/C-CXX.md#login-approval) 应用自行提供授权回调和 HTTP 客户端。
 
 ## 软件包的工作原理
 

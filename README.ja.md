@@ -8,7 +8,7 @@ Swiftで暗号化したメッセージをNode.jsで復号したり、Rustで署�
 
 受信鍵を更新するときは、キーリングから現行の公開鍵を配布し、保管した旧鍵で過去の暗号文も開けます。
 
-登録済み端末でパスワードを使わずにログインするには、RustのHTTPサービスと、Node.js CLIまたはSwiftのKeychainクライアントを利用できます。[端末ログインの起動手順](docs/LOGIN.md)
+[端末ログイン](docs/LOGIN.md)は、RustのHTTPサービスと開発用のNode.js CLIで試せます。[SwiftのKeychain](docs/SWIFT-KEYCHAIN.md)と[AndroidのKeystore](docs/ANDROID.md#device-login)を使うクライアントは、ログインごとにOSで本人確認します。[C・C++](docs/C-CXX.md#login-approval)では、アプリ側で承認コールバックとHTTP通信を実装します。
 
 ## パッケージの仕組み
 

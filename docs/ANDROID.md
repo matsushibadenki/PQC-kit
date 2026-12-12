@@ -138,6 +138,43 @@ python3 android/verify-packages.py --minified
 
 [GitHub Actions workflow · ワークフロー定義 · 工作流定义](../.github/workflows/android.yml) · [Release candidate checksums · リリース候補のSHA-256照合 · 候选版本摘要校验](NODE-DISTRIBUTION.md#release-candidates--リリース候補の照合--候选版本校验)
 
+<a id="candidate-aar"></a>
+### Test a downloaded AAR · 取得したAARの検証 · 验证已下载的 AAR
+
+Use a clean checkout of the recorded commit. Put the extracted AAR and both verification files in one directory and set `CANDIDATE` to its absolute path. Set `SERIAL` to a disposable 16 KiB arm64 emulator. The Gradle exclusion keeps the sample from rebuilding the library. Run these commands together from the repository root.
+
+記録されたコミットのクリーンな作業ディレクトリを使います。展開したAARと検証記録2ファイルを同じ場所に置き、絶対パスを `CANDIDATE` に、テスト専用の16 KiB arm64エミュレータのシリアルを `SERIAL` に設定します。以下をルートからまとめて実行します。Gradleの除外指定でAARの再生成を防ぎます。
+
+使用记录所指提交的干净工作目录。将解压后的 AAR 和两份验证文件放在同一目录，设置其绝对路径为 `CANDIDATE`，将测试专用的 16 KiB arm64 模拟器序列号设为 `SERIAL`。在仓库根目录一起执行以下命令，Gradle 的排除参数可避免重新构建 AAR。
+
+```sh
+(
+  set -eu
+  : "${CANDIDATE:?}" "${SERIAL:?}"
+  dest=android/library/build/outputs/aar
+  mkdir -p "$dest"
+  python3 - "$CANDIDATE" "$dest" <<'PY'
+import hashlib, json, pathlib, subprocess, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+record = json.loads((source / "verification.json").read_text())
+if record["commit"] != subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip():
+    raise SystemExit("Checkout differs from the candidate")
+aar = "library-release.aar"
+data = (source / aar).read_bytes()
+digest = hashlib.sha256(data).hexdigest()
+if digest != record["android"]["sha256"] or digest + "  " + aar not in (source / "SHA256SUMS").read_text().splitlines():
+    raise SystemExit("AAR digest mismatch")
+with (dest / aar).open("xb") as target:
+    target.write(data)
+PY
+  ./android/gradlew -p android --no-daemon :sample:assembleDebug :sample:assembleDebugAndroidTest \
+    :sample:assembleMinified -x :library:bundleReleaseAar
+  cmp "$CANDIDATE/library-release.aar" "$dest/library-release.aar"
+  python3 android/test-emulator.py --require-16k "$SERIAL"
+  python3 android/test-emulator.py --require-16k --minified "$SERIAL"
+)
+```
+
 ## 16 KiB page alignment · 16 KiBページ境界 · 16 KiB 页对齐
 
 The package checks above inspect every `PT_LOAD` segment in the AAR’s arm64 JNI library. Each segment must declare a power-of-two alignment of at least 16 KiB, with matching file and virtual-address offsets modulo that alignment. The debug and R8 APKs must contain the same library, uncompressed, with its data starting on a 16 KiB boundary. To cross-check the APK layout with Android SDK Build Tools, run the commands below.
