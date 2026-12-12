@@ -1,5 +1,8 @@
 #include <pqc_kit.h>
 #include "approval.h"
+#ifdef _WIN32
+#include "windows_login.h"
+#endif
 
 #include <cstring>
 #include <fstream>
@@ -93,6 +96,9 @@ int main(int argc, char **argv)
 {
     try {
         if (pqc_kit_abi_version() != PQC_KIT_ABI_VERSION) throw std::runtime_error("C ABI version mismatch");
+#ifdef _WIN32
+        if (argc > 1 && std::strncmp(argv[1], "--windows-", 10) == 0) return windows_login(argc, argv);
+#endif
         if (argc == 4 || argc == 5) {
             respond(argv[1], argv[2], argv[3], argv[4]);
         } else if (argc == 1) {

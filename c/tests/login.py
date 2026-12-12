@@ -85,3 +85,6 @@ def main(server, client, fixtures):
 
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2], Path(sys.argv[3]))
+    if sys.platform == "win32":
+        from windows_login import automated
+        automated(sys.argv[1], sys.argv[2])

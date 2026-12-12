@@ -1,5 +1,8 @@
 #include "pqc_kit.h"
 #include "approval.h"
+#ifdef _WIN32
+#include "windows_login.h"
+#endif
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -163,6 +166,9 @@ static int respond(const char *seed_path, const char *account, const char *audie
 int main(int argc, char **argv)
 {
     CHECK(pqc_kit_abi_version() == PQC_KIT_ABI_VERSION);
+#ifdef _WIN32
+    if (argc > 1 && strncmp(argv[1], "--windows-", 10) == 0) return windows_login(argc, argv);
+#endif
     if (argc == 4 || argc == 5) return respond(argv[1], argv[2], argv[3], argv[4]);
     if (argc != 1) return 2;
     encryption();

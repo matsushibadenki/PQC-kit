@@ -17,6 +17,7 @@ foreach(consumer IN ITEMS pqc_c pqc_cpp)
         target_compile_options(${consumer} PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     if(WIN32)
+        target_link_libraries(${consumer} PRIVATE PQCKit::WindowsLogin)
         set_target_properties(${consumer} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${consumer}")
         add_custom_command(TARGET ${consumer} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
@@ -36,6 +37,6 @@ if(PQC_LOGIN_SERVER)
     foreach(language IN ITEMS c cpp)
         add_test(NAME ${language}_http_login COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/login.py"
             "${PQC_LOGIN_SERVER}" "$<TARGET_FILE:pqc_${language}>" "${fixtures}")
-        set_tests_properties(${language}_http_login PROPERTIES TIMEOUT 25)
+        set_tests_properties(${language}_http_login PROPERTIES TIMEOUT 45)
     endforeach()
 endif()

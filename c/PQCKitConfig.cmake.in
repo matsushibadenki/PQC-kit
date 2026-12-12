@@ -13,3 +13,13 @@ if(NOT TARGET PQCKit::PQCKit)
         set_target_properties(PQCKit::PQCKit PROPERTIES IMPORTED_IMPLIB "${PQCKit_IMPORT_LIBRARY}")
     endif()
 endif()
+
+if(WIN32 AND NOT TARGET PQCKit::WindowsLogin)
+    set_and_check(PQCKit_WINDOWS_LOGIN "@PACKAGE_CMAKE_INSTALL_LIBDIR@/pqc_kit_windows_login.lib")
+    add_library(PQCKit::WindowsLogin STATIC IMPORTED)
+    set_target_properties(PQCKit::WindowsLogin PROPERTIES
+        IMPORTED_LOCATION "${PQCKit_WINDOWS_LOGIN}"
+        IMPORTED_LINK_INTERFACE_LANGUAGES CXX
+        INTERFACE_LINK_LIBRARIES "PQCKit::PQCKit;crypt32;advapi32;user32;runtimeobject"
+    )
+endif()

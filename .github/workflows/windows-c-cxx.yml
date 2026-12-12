@@ -94,6 +94,7 @@ jobs:
         run: |
           $sdk = Join-Path $env:RUNNER_TEMP 'pqc-windows-sdk'
           foreach ($file in @('bin/pqc_kit_ffi.dll', 'lib/pqc_kit_ffi.dll.lib', 'include/pqc_kit.h',
+                              'lib/pqc_kit_windows_login.lib', 'include/pqc_kit_windows.h',
                               'lib/cmake/PQCKit/PQCKitConfig.cmake', 'lib/cmake/PQCKit/PQCKitConfigVersion.cmake',
                               'share/licenses/PQCKit/LICENSE')) {
             if (!(Test-Path (Join-Path $sdk $file) -PathType Leaf)) {
