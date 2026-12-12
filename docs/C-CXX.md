@@ -89,13 +89,33 @@ cmake --build target/c-consumers --config Release
 ctest --test-dir target/c-consumers -C Release --output-on-failure
 ```
 
+<a id="windows-login"></a>
+### Windows DPAPI and Windows Hello · Windowsの鍵保護と本人確認 · Windows 密钥保护和身份验证
+
+On Windows 11, include `pqc_kit_windows.h` and link `PQCKit::WindowsLogin` from the SDK. Call `pqc_kit_windows_create_login_key` once and enroll the returned public key with Rust. Save its full key ID with the account and service origin in trusted local configuration. The SDK saves the seed under that ID in the current user's registry, encrypted with user-scoped DPAPI.
+
+Windows 11では `pqc_kit_windows.h` をインクルードし、SDKの `PQCKit::WindowsLogin` にリンクします。初回だけ `pqc_kit_windows_create_login_key` を呼んで公開鍵をRustに登録します。信頼できる端末設定に完全な鍵ID、アカウント、サービスのオリジンを保存してください。SDKはユーザー単位のDPAPIでシードを暗号化し、鍵IDを使って現在のユーザーのレジストリに保存します。
+
+在 Windows 11 上包含 `pqc_kit_windows.h` 并链接 SDK 的 `PQCKit::WindowsLogin`。首次调用 `pqc_kit_windows_create_login_key`，向 Rust 服务登记返回的公钥。将完整密钥 ID、账户及服务源保存到可信本地配置。SDK 使用当前用户范围的 DPAPI 加密种子，并以密钥 ID 为索引保存到该用户的注册表。
+
+```cmake
+find_package(PQCKit CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE PQCKit::WindowsLogin)
+```
+
+Call `pqc_kit_windows_respond` on a background thread in the interactive user session with the raw challenge, locally configured account, origin, key ID and prompt. Supply the active window's `HWND` from the same process and keep its UI thread responsive until the operation returns. Each call for a matching challenge requests Windows Hello through that window. Verification unlocks the seed for that response. Submit the response only on `PQC_KIT_OK`. Cancellation returns `PQC_KIT_USER_CANCELLED`. Missing or damaged credentials and unavailable Hello return `PQC_KIT_CREDENTIAL_UNAVAILABLE`. DPAPI protects the stored seed under the Windows user account. Processes already running with access to that profile are within this trust boundary. Revoke the key at the server before deleting the local copy with `pqc_kit_windows_remove_login_key`. [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) · [Windows Hello desktop interop](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync)
+
+対話セッションのバックグラウンドスレッドから `pqc_kit_windows_respond` を呼びます。チャレンジの生データ、信頼できる端末設定のアカウント・オリジン・鍵ID・表示文言を渡します。同じプロセスのアクティブウィンドウの `HWND` を指定し、処理完了までUIスレッドを動かしておきます。チャレンジが設定と一致するたびに、そのウィンドウを使ってWindows Helloで本人確認します。成功時に限り、その応答のためにシードを復元します。`PQC_KIT_OK` の場合だけ送信してください。取消は `PQC_KIT_USER_CANCELLED`、資格情報の欠損や破損、Helloが利用できない場合は `PQC_KIT_CREDENTIAL_UNAVAILABLE` です。DPAPIの保護はWindowsユーザー単位で、そのプロファイルにアクセスできるプロセスは同じ信頼境界に入ります。サーバーで鍵を失効させてから `pqc_kit_windows_remove_login_key` で端末側を削除します。
+
+在交互式用户会话的后台线程中调用 `pqc_kit_windows_respond`，传入原始挑战、本地配置的账户、源、密钥 ID 和提示文案。传入同一进程的活动窗口 `HWND`，并确保操作期间 UI 线程可响应。挑战匹配时，每次都通过该窗口请求 Windows Hello 验证。通过后只为该应答恢复种子。仅在返回 `PQC_KIT_OK` 时提交应答。取消返回 `PQC_KIT_USER_CANCELLED`，凭据缺失、损坏或 Hello 不可用返回 `PQC_KIT_CREDENTIAL_UNAVAILABLE`。DPAPI 保护范围为 Windows 用户账户，已能访问该用户配置文件的进程位于同一信任边界。先在服务端撤销密钥，再用 `pqc_kit_windows_remove_login_key` 删除本地记录。
+
 ### Windows x64 (MSVC)
 
-The Windows workflow publishes an archive named `pqc-kit-windows-x64-msvc-<attempt>`. Download it from a successful run and extract it. It contains the DLL in `bin`, the import library in `lib`, the header in `include`, the CMake package and the MIT license. Pass the extracted directory to the consumer as `CMAKE_PREFIX_PATH`. The separate MSVC test job downloads this archive by artifact ID and verifies its digest before linking. [Windows workflow runs](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
+The Windows workflow publishes an archive named `pqc-kit-windows-x64-msvc-<attempt>`. Download it from a successful run and extract it. It contains the DLL in `bin`, the import library and Windows login adapter in `lib`, the public headers in `include`, the CMake package and the MIT license. Pass the extracted directory to the consumer as `CMAKE_PREFIX_PATH`. The separate MSVC test job downloads this archive by artifact ID and verifies its digest before linking. [Windows workflow runs](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
 
-Windowsワークフローの成功した実行から `pqc-kit-windows-x64-msvc-<attempt>` を取得し、展開します。成果物には `bin` のDLL、`lib` のインポートライブラリ、`include` のヘッダー、CMakeパッケージ、MITライセンスが入っています。展開先を利用側の `CMAKE_PREFIX_PATH` に指定します。検証用のMSVCジョブは成果物IDで取得し、ダイジェストを照合してからリンクします。[Windowsワークフローの実行結果](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
+Windowsワークフローの成功した実行から `pqc-kit-windows-x64-msvc-<attempt>` を取得し、展開します。成果物には `bin` のDLL、`lib` のインポートライブラリとWindowsログインアダプター、`include` の公開ヘッダー、CMakeパッケージ、MITライセンスが入っています。展開先を利用側の `CMAKE_PREFIX_PATH` に指定します。検証用のMSVCジョブは成果物IDで取得し、ダイジェストを照合してからリンクします。[Windowsワークフローの実行結果](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
 
-从成功的 Windows 工作流运行中下载 `pqc-kit-windows-x64-msvc-<attempt>` 并解压。归档包含 `bin` 中的 DLL、`lib` 中的导入库、`include` 中的头文件、CMake 包和 MIT 许可证。将解压目录设为使用方的 `CMAKE_PREFIX_PATH`。独立的 MSVC 测试作业按制品 ID 下载该归档，并在链接前校验摘要。[Windows 工作流运行记录](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
+从成功的 Windows 工作流运行中下载 `pqc-kit-windows-x64-msvc-<attempt>` 并解压。归档包含 `bin` 中的 DLL、`lib` 中的导入库和 Windows 登录适配器、`include` 中的公共头文件、CMake 包和 MIT 许可证。将解压目录设为使用方的 `CMAKE_PREFIX_PATH`。独立的 MSVC 测试作业按制品 ID 下载该归档，并在链接前校验摘要。[Windows 工作流运行记录](https://github.com/matsushibadenki/PQC-kit/actions/workflows/windows-c-cxx.yml)
 
 To build and test from source, use PowerShell at the repository root with the x64 Rust MSVC toolchain, Visual Studio 2026 with the C++ workload, CMake 4.2 or later and Python 3. [Windows runner tools](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md)
 
@@ -116,4 +136,20 @@ cmake -S c/tests -B target/c-consumers -G "Visual Studio 18 2026" -A x64 `
   "-DPQC_LOGIN_SERVER=$PWD/target/debug/pqc-login.exe"
 cmake --build target/c-consumers --config Release
 ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error
+```
+
+### Interactive reboot test · 再起動を含む対話テスト · 重启交互测试
+
+In an interactive Windows 11 session with Windows Hello configured, run the first two commands below before restarting Windows. When each test opens a window, approve its first prompt and cancel its second. Sign back into the same Windows user account after restarting and run the final two commands. The test compares Windows boot times and uses the public key recorded before reboot. Each pair of challenges must produce one response and one session. On success the last phase deletes the test credential. Use a new state filename for each repeat.
+
+Windows Helloを設定済みのWindows 11で、再起動前に最初の2コマンドを実行します。それぞれのウィンドウで1回目を承認し、2回目を取り消します。再起動後、同じWindowsユーザーにサインインし、残りの2コマンドを実行してください。Windowsの起動時刻が変わったことを照合し、再起動前と同じ公開鍵で検証します。2つのチャレンジにつき応答とセッションは1件ずつです。後半の検証に成功するとテスト用の資格情報を削除します。再実行時は新しい状態ファイル名を指定します。
+
+在已配置 Windows Hello 的 Windows 11 交互式会话中，重启前运行下方前两条命令。每次测试中批准第一个提示并取消第二个提示。重启后登录同一个 Windows 用户，再运行后两条命令。测试比较 Windows 启动时间，并使用重启前记录的公钥。每对挑战须仅产生一次应答和一个会话。后半段通过后会删除测试凭据。重试时请指定新的状态文件名。
+
+```powershell
+python c/tests/windows_login.py before target/debug/pqc-login.exe target/c-consumers/pqc_c/Release/pqc_c.exe target/hello-c.json
+python c/tests/windows_login.py before target/debug/pqc-login.exe target/c-consumers/pqc_cpp/Release/pqc_cpp.exe target/hello-cpp.json
+# Restart Windows and open PowerShell at the repository root again.
+python c/tests/windows_login.py after target/debug/pqc-login.exe target/c-consumers/pqc_c/Release/pqc_c.exe target/hello-c.json
+python c/tests/windows_login.py after target/debug/pqc-login.exe target/c-consumers/pqc_cpp/Release/pqc_cpp.exe target/hello-cpp.json
 ```

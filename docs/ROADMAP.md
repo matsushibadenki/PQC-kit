@@ -4,7 +4,9 @@
 
 | Status | English | 日本語 | 简体中文 |
 | --- | --- | --- | --- |
-| 🟠 [Next] | Connect the C/C++ callback to Windows credential storage and fresh OS approval. Verify that cancelling a second login sends no proof, including after restart. | C・C++の承認コールバックにWindowsの資格情報保護と毎回の本人確認を接続。再起動後を含め、2回目の取消で応答が送信されないことを検証。 | 为 C/C++ 回调接入 Windows 凭据保护和逐次系统验证。验证第二次登录取消时不会发送应答，覆盖重启场景。 |
+| 🟢 [Done] | The Windows C/C++ adapter stores login seeds under user-scoped DPAPI and requests Windows Hello per login. | C・C++のWindowsアダプターでDPAPIのユーザー単位のシード保護とログインごとのWindows Helloを実装。 | Windows C/C++ 适配器使用用户范围的 DPAPI 保护登录种子，并在每次登录时请求 Windows Hello 验证。 |
+| 🟢 [Done] | With the downloaded SDK, both MSVC consumers restored the DPAPI-protected seed in a new process and used the enrolled key to log in. Simulated cancellation after approval yielded no second proof or session. Missing and malformed credentials also yielded no proof. [CI](https://github.com/matsushibadenki/PQC-kit/actions/runs/48957881807) | 別MSVCジョブが成果物を取得し、C・C++の両方で新しいプロセスにDPAPI保護した鍵を復元してログイン。承認後の模擬取消で2件目の署名応答とセッションは発行されず、資格情報の欠損・破損時も応答を拒否。 | 独立 MSVC 作业下载 SDK 后，C 和 C++ 均在新进程恢复受 DPAPI 保护的密钥并登录。批准后模拟取消未产生第二份应答或会话，凭据缺失或损坏同样无应答。 |
+| ⭕️ [Pending] | On interactive Windows 11, verify Hello approval and cancellation both before and after reboot with the original enrollment. [Reboot test](C-CXX.md#interactive-reboot-test--再起動を含む対話テスト--重启交互测试) | 対話操作できるWindows 11で、同じ登録鍵を使い、再起動の前後に実際のWindows Helloで承認・取消を検証。 | 在交互式 Windows 11 上使用原登记密钥，验证重启前后通过实际 Windows Hello 批准和取消登录。 |
 | 🟠 [Next] | Check seed lifetimes across native and managed boundaries on success, cancellation and errors. Distinguish SDK-owned buffers from host copies. | 成功・取消・エラー時のシードの保持期間をFFI境界で検証。SDKが所有するバッファとアプリ側のコピーを区別する。 | 验证成功、取消和出错时跨语言边界的种子生命周期，区分 SDK 自有缓冲区和应用副本。 |
 | 🟠 [Next] | Before a stable release, document how to retire a profile and test policy rejection while retaining access to stored documents. Keep Profile 1 wire formats unchanged. | 安定版の前にプロファイルの廃止手順を定め、保存済み文書を読める状態で新規利用を拒否できることを検証。Profile 1のバイナリ形式は維持する。 | 稳定发布前制定方案停用流程，测试在保留历史文档读取能力的同时拒绝新用途。保持 Profile 1 格式不变。 |
 
