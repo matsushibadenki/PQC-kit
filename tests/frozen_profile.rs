@@ -1,11 +1,106 @@
 use pqc_kit::{
     Error, Recipient, RecipientKeyring, Signer, VerifierKeyring, seal, signer_key_id, verify,
 };
+use serde::Deserialize;
 
 macro_rules! fixture {
     ($name:literal) => {
         include_bytes!(concat!("../swift/Tests/PQCKitTests/Profile1/", $name))
     };
+}
+
+#[derive(Deserialize)]
+struct Conformance {
+    #[serde(rename = "schemaVersion")]
+    schema_version: u8,
+    profile: u8,
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    id: String,
+    operation: Operation,
+    expected: Expected,
+    mutation: Mutation,
+    at: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Operation {
+    Open,
+    Verify,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Expected {
+    Plaintext,
+    Valid,
+    Reject,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Mutation {
+    Original,
+    Flip,
+    Truncate,
+    AppendZero,
+    FlipMessage,
+    TruncateKey,
+}
+
+#[test]
+fn shared_profile1_conformance() {
+    let corpus: Conformance = serde_json::from_slice(fixture!("conformance-v1.json")).unwrap();
+    assert_eq!((corpus.schema_version, corpus.profile), (1, 1));
+    assert!(!corpus.cases.is_empty());
+    let recipient = Recipient::from_seed(fixture!("recipient.seed")).unwrap();
+    for case in corpus.cases {
+        let envelope = fixture!("envelope.bin").as_slice();
+        let original = match case.operation {
+            Operation::Open => envelope,
+            Operation::Verify => fixture!("signature.bin"),
+        };
+        let mut input = original.to_vec();
+        let mut message = envelope.to_vec();
+        let mut key = fixture!("signer.pub").to_vec();
+        match case.mutation {
+            Mutation::Original => (),
+            Mutation::Flip => input[case.at.unwrap()] ^= 1,
+            Mutation::Truncate => input = input[..case.at.unwrap()].to_vec(),
+            Mutation::AppendZero => input.push(0),
+            Mutation::FlipMessage => message[case.at.unwrap()] ^= 1,
+            Mutation::TruncateKey => key = key[..case.at.unwrap()].to_vec(),
+        }
+        match (case.operation, case.expected) {
+            (Operation::Open, Expected::Plaintext) => {
+                assert_eq!(
+                    recipient.open(&input).as_deref(),
+                    Ok(fixture!("plaintext.bin").as_slice()),
+                    "{}",
+                    case.id
+                );
+            }
+            (Operation::Open, Expected::Reject) => {
+                assert_eq!(
+                    recipient.open(&input),
+                    Err(Error::InvalidEnvelope),
+                    "{}",
+                    case.id
+                );
+            }
+            (Operation::Verify, expected @ (Expected::Valid | Expected::Reject)) => assert_eq!(
+                verify(&key, &message, &input),
+                matches!(expected, Expected::Valid),
+                "{}",
+                case.id
+            ),
+            _ => panic!("invalid expected outcome for {}", case.id),
+        }
+    }
 }
 
 #[test]

@@ -15,6 +15,7 @@ REQUIRED_CASES = {
     "DeviceAuthTests/testBindsIdentityByUTF8AndKeyID()",
     "DeviceAuthTests/testRejectsMalformedChallenges()",
     "FrozenProfileTests/testFrozenProfileAndRecipientRotation()",
+    "ProfileConformanceTests/testSharedProfile1Conformance()",
     "KeychainLoginTests/testTaskCancelledDuringApprovalDropsLateSuccess()",
     "KeychainLoginTests/testInvalidatedOSContextCannotAuthorize()",
     "ProfileTests/testEncryption()",

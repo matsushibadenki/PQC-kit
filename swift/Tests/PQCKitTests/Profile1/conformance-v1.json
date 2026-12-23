@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "profile": 1,
+  "fixtures": {
+    "envelope.bin": "51f40f3eb4db9d56cbc7cde75cd0941c36c1a44423a2c5b08fa34c2f2b03ab05",
+    "plaintext.bin": "5fb9b402147a0a0b993b0be608ac72cc7340a3e534f5cb5e5d73a43a17b5fee7",
+    "recipient.pub": "2e816deebcd76c5c80d0cd2d174478871658e8e2ff42bc9d4a6e486372e856bb",
+    "recipient.seed": "0dfff16e27b94057a601222e24ce5c8d5528daef25dd4cf150b8b4f637b7129a",
+    "signature.bin": "39185d56a7d2bbdeca2aecf440b4c49ba2d278afd83e1a241f2e7e8b22b9fdf0",
+    "signer.pub": "8cd10c2cc5ca933652c2d40496887e0f5d58901a65b0cdbaf2f73663488f1284",
+    "signer.seed": "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108"
+  },
+  "cases": [
+    {
+      "id": "open-original",
+      "operation": "open",
+      "expected": "plaintext",
+      "mutation": "original"
+    },
+    {
+      "id": "open-magic",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 0
+    },
+    {
+      "id": "open-version",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 4
+    },
+    {
+      "id": "open-suite",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 5
+    },
+    {
+      "id": "open-recipient-id",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 6
+    },
+    {
+      "id": "open-nonce",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 1158
+    },
+    {
+      "id": "open-body",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 1170
+    },
+    {
+      "id": "open-tag",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 1208
+    },
+    {
+      "id": "open-empty",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "truncate",
+      "at": 0
+    },
+    {
+      "id": "open-short-header",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "truncate",
+      "at": 1169
+    },
+    {
+      "id": "open-short-tag",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "truncate",
+      "at": 1208
+    },
+    {
+      "id": "open-extra-byte",
+      "operation": "open",
+      "expected": "reject",
+      "mutation": "appendZero"
+    },
+    {
+      "id": "verify-original",
+      "operation": "verify",
+      "expected": "valid",
+      "mutation": "original"
+    },
+    {
+      "id": "verify-magic",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 0
+    },
+    {
+      "id": "verify-version",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 4
+    },
+    {
+      "id": "verify-suite",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 5
+    },
+    {
+      "id": "verify-ed25519",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 6
+    },
+    {
+      "id": "verify-ml-dsa-65",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "flip",
+      "at": 70
+    },
+    {
+      "id": "verify-truncated",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "truncate",
+      "at": 3378
+    },
+    {
+      "id": "verify-extra-byte",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "appendZero"
+    },
+    {
+      "id": "verify-changed-message",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "flipMessage",
+      "at": 1170
+    },
+    {
+      "id": "verify-short-public-key",
+      "operation": "verify",
+      "expected": "reject",
+      "mutation": "truncateKey",
+      "at": 1983
+    }
+  ]
+}

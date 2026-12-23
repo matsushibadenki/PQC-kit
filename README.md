@@ -60,4 +60,4 @@ npm --prefix nodejs run pack:native
 
 The application authenticates public keys and protects exported private seeds. Anyone with the recipient’s public key can encrypt to it. Verify a detached signature when the sender’s identity matters. This initial protocol has not undergone independent security review.
 
-[Integration examples](docs/USAGE.md) · [Android Java, Swift, Node.js and Rust device login](docs/DEVICE-AUTH.md) · [Profile and binary format](docs/DESIGN.md) · [Roadmap and validation](docs/ROADMAP.md) · [MIT license](LICENSE)
+[Integration examples](docs/USAGE.md) · [Android Java, Swift, Node.js and Rust device login](docs/DEVICE-AUTH.md) · [Profile and binary format](docs/DESIGN.md) · [Roadmap and validation](docs/ROADMAP.md) · [MIT license](LICENSE) · [Release criteria and conformance tests](docs/RELEASE-ASSURANCE.md)
