@@ -1,4 +1,6 @@
 # Cryptographic test vectors must retain their exact wire bytes on every checkout.
 swift/Tests/PQCKitTests/Profile1/* binary
 swift/Tests/PQCKitTests/XWing/test-vectors.json text eol=lf
+tauri2/index.js text eol=lf
+tauri2/index.d.ts text eol=lf
 tests/tauri-webview/run-windows.cmd text eol=crlf

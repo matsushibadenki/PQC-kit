@@ -26,6 +26,21 @@ const caseIds = JSON.parse(corpus).cases.map(item => item.id);
 const tauriGuestSha = createHash('sha256').update(readFileSync(new URL('../../tauri2/index.js', import.meta.url))).digest('hex');
 const cli = fileURLToPath(new URL('candidate.mjs', import.meta.url));
 
+test('Tauri package files keep identical bytes with Windows checkout settings', t => {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const checkout = mkdtempSync(join(tmpdir(), 'pqc checkout-'));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  const files = ['tauri2/index.js', 'tauri2/index.d.ts'];
+  const prefix = checkout.replaceAll('\\', '/') + '/';
+  execFileSync('git', ['-c', 'core.autocrlf=true', 'checkout-index', `--prefix=${prefix}`, '--', ...files], {
+    cwd: root,
+  });
+  for (const file of files) {
+    const blob = execFileSync('git', ['show', `:${file}`], { cwd: root });
+    assert.deepEqual(readFileSync(join(checkout, file)), blob, file);
+  }
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'pqc candidate-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
