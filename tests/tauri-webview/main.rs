@@ -28,9 +28,34 @@ enum PeerStage {
 struct Panels {
     approval: Option<Arc<ApprovalCase>>,
     expect_invalid_envelope: bool,
+    conformance: bool,
     plaintext: Arc<Document>,
     owner_id: watch::Sender<Option<ResourceId>>,
     peer_stage: watch::Sender<PeerStage>,
+}
+
+#[tauri::command]
+fn conformance_enabled(panels: State<'_, Panels>) -> bool {
+    panels.conformance
+}
+
+#[tauri::command]
+fn conformance_document(webview: Webview, bytes: Vec<u8>) -> ResourceId {
+    attach(&webview, Arc::new(Document::new(bytes)))
+}
+
+#[tauri::command]
+fn conformance_plaintext(webview: Webview, id: ResourceId) -> Result<bool, String> {
+    Ok(tauri_plugin_pqc_kit::document(&webview, id)?.bytes() == fixture!("plaintext.bin"))
+}
+
+#[tauri::command]
+fn conformance_passed(webview: Webview, cases: Vec<String>) -> Result<(), String> {
+    if webview.label() != "main" {
+        return Err("expected main WebView conformance result".into());
+    }
+    println!("Profile 1 cases: {}", cases.join(","));
+    Ok(())
 }
 
 #[tauri::command]
@@ -294,7 +319,7 @@ fn finish(app: AppHandle, webview: Webview, panels: State<'_, Panels>, result: R
 }
 
 fn main() {
-    eprintln!(
+    println!(
         "WebView runtime: {}",
         tauri::webview_version().expect("installed WebView runtime")
     );
@@ -336,12 +361,17 @@ fn main() {
         .manage(Panels {
             approval,
             expect_invalid_envelope: scenario == "authentication-error",
+            conformance: scenario == "success",
             plaintext: Arc::new(Document::new(fixture!("plaintext.bin").to_vec())),
             owner_id: watch::channel(None).0,
             peer_stage: watch::channel(PeerStage::Original).0,
         })
         .plugin(plugin)
         .invoke_handler(tauri::generate_handler![
+            conformance_enabled,
+            conformance_document,
+            conformance_plaintext,
+            conformance_passed,
             sample_document,
             damaged_envelope,
             close_peer,

@@ -15,7 +15,7 @@ android = Path(__file__).resolve().parent
 outputs = android / "sample/build/outputs/apk"
 fixtures = android.parent / "swift/Tests/PQCKitTests/Profile1"
 names = ("recipient.seed", "recipient.pub", "signer.seed", "signer.pub",
-         "plaintext.bin", "envelope.bin", "signature.bin")
+         "plaintext.bin", "envelope.bin", "signature.bin", "conformance-v1.json")
 library = "arm64-v8a/libpqc_kit_android.so"
 
 
@@ -76,4 +76,4 @@ if not (args.minified or args.splits):
             asset = "assets/" + name
             if tests.read(asset) != (fixtures / name).read_bytes():
                 raise SystemExit(f"Instrumentation APK fixture differs from source: {asset}")
-    print("Verified all seven instrumentation fixtures")
+    print("Verified the seven instrumentation fixtures and conformance manifest")

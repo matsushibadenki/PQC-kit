@@ -1,10 +1,24 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { closeSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { arch, platform, release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const cwd = fileURLToPath(new URL('.', import.meta.url));
+const fixtures = new URL('../../swift/Tests/PQCKitTests/Profile1/', import.meta.url);
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const manifest = readFileSync(new URL('conformance-v1.json', fixtures));
+const corpus = JSON.parse(manifest);
+for (const [file, digest] of Object.entries(corpus.fixtures)) {
+  assert.equal(sha256(readFileSync(new URL(file, fixtures))), digest, file);
+}
+const installedGuest = join(cwd, 'node_modules/pqc-kit-tauri/index.js');
+const sourceGuest = new URL('../../tauri2/index.js', import.meta.url);
+assert.notEqual(realpathSync(installedGuest), realpathSync(sourceGuest), 'Tauri consumer must use the packed JS package');
+const guestSha256 = sha256(readFileSync(installedGuest));
+assert.equal(guestSha256, sha256(readFileSync(sourceGuest)));
 const name = 'pqc-webview-test';
 const args = ['build', '--locked', '-p', name, '--features', 'webview', '--message-format=json-render-diagnostics'];
 if (process.platform === 'win32') args.push('--target', 'x86_64-pc-windows-msvc');
@@ -38,14 +52,27 @@ function runCase(directory, scenario) {
   if (!output.split(/\r?\n/).includes('PQC WebView checks passed')) {
     throw new Error('WebView exited before the guest confirmed its checks');
   }
+  return output;
 }
 
 const directory = mkdtempSync(join(tmpdir(), 'pqc-webview-'));
 try {
-  runCase(directory, 'success');
+  const conformance = runCase(directory, 'success');
+  const lines = conformance.split(/\r?\n/);
+  const marker = lines.filter(line => line.startsWith('Profile 1 cases: '));
+  assert.deepEqual(marker, [`Profile 1 cases: ${corpus.cases.map(item => item.id).join(',')}`]);
+  const webview = lines.find(line => line.startsWith('WebView runtime: '))?.slice('WebView runtime: '.length);
+  assert.match(webview ?? '', /^\d+(?:\.\d+)+$/);
   runCase(directory, 'authentication-error');
   runCase(directory, 'approval-sign');
   runCase(directory, 'approval-open');
+  if (process.env.PQC_TAURI_REPORT) {
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
+    const report = { schemaVersion: 1, profile: 1, commit, corpusSha256: sha256(manifest),
+      target: `tauri-${platform()}-${arch()}`, runtime: { os: release(), webview },
+      packageSha256: guestSha256, results: { tauri: marker[0].slice('Profile 1 cases: '.length).split(',') } };
+    writeFileSync(process.env.PQC_TAURI_REPORT, JSON.stringify(report));
+  }
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

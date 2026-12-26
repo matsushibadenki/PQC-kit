@@ -19,6 +19,7 @@ const conformanceRuntimes = {
   node: /^v22\.\d+\.\d+$/,
   swift: /^Apple Swift version \d+\.\d+(?:\.\d+)?[^\n]*\nTarget: arm64-apple-macosx\d+(?:\.\d+)*$/,
 };
+const tauriGuest = new URL('../../tauri2/index.js', import.meta.url);
 
 function context() {
   const { GITHUB_SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: runId,
@@ -89,6 +90,56 @@ function checkConformance(directory, run, macos, ids) {
     artifactUrl: `${run.runUrl}/artifacts/${artifactId}`,
     attemptUrl: `${run.runUrl}/attempts/${attempt}`,
   } };
+}
+
+function checkConsumerConformance(run, jobs, android, windowsSdk, corpusSha256) {
+  const caseIds = JSON.parse(readFileSync(profile1Corpus)).cases.map(item => item.id);
+  const guestSha256 = createHash('sha256').update(readFileSync(tauriGuest)).digest('hex');
+  const required = [
+    ['android-arm64-v8a', 'android', 'conformance', ['java'], android.sha256],
+    ['tauri-darwin-arm64', 'macos', 'tauri-conformance', ['tauri'], guestSha256],
+    ['tauri-linux-x64', 'linux-webview', 'conformance', ['tauri'], guestSha256],
+    ['tauri-win32-x64', 'windows-webview', 'conformance', ['tauri'], guestSha256],
+    ['c-sdk-darwin-arm64', 'macos', 'c-sdk-conformance', ['c', 'cpp']],
+    ['c-sdk-win32-x64', 'windows-sdk', 'conformance', ['c', 'cpp'], windowsSdk.sha256],
+  ];
+  const reports = {};
+  for (const [target, job, output, implementations, packageDigest] of required) {
+    const raw = jobs[job].outputs?.[output];
+    assert.ok(raw, `required consumer conformance report: ${target}`);
+    const report = JSON.parse(raw);
+    assert.equal(report.schemaVersion, 1, `consumer conformance schema: ${target}`);
+    assert.equal(report.profile, 1, `consumer conformance profile: ${target}`);
+    assert.equal(report.target, target, `consumer conformance target: ${target}`);
+    assert.equal(report.commit, run.commit, `consumer conformance commit: ${target}`);
+    assert.equal(report.corpusSha256, corpusSha256, `consumer conformance corpus SHA-256: ${target}`);
+    assert.match(report.packageSha256 ?? '', hexDigest, `consumer package SHA-256: ${target}`);
+    assert.deepEqual(Object.keys(report.results ?? {}).sort(), implementations,
+      `required consumer implementations: ${target}`);
+    for (const implementation of implementations) {
+      assert.deepEqual(report.results[implementation], caseIds, `consumer conformance cases: ${target} ${implementation}`);
+    }
+    const runtime = report.runtime ?? {};
+    if (target === 'android-arm64-v8a') {
+      assert.equal(runtime.api, 35, 'required Android API');
+      assert.equal(runtime.packageAbi, 'arm64-v8a', 'required Android package ABI');
+      assert.equal(runtime.systemAbi, 'x86_64', 'required hosted Android emulator ABI');
+      assert.equal(runtime.nativeBridge, 'libndk_translation.so', 'required Android native bridge');
+      assert.match(runtime.fingerprint ?? '', /^.+$/, 'Android system image fingerprint');
+      assert.ok([4096, 16384].includes(runtime.pageSize), 'Android memory page size');
+    } else if (target.startsWith('tauri-')) {
+      assert.match(runtime.webview ?? '', /^\d+(?:\.\d+)+$/, `WebView runtime: ${target}`);
+      assert.match(runtime.os ?? '', /^.+$/, `WebView OS version: ${target}`);
+    } else {
+      assert.match(runtime.librarySha256 ?? '', hexDigest, `installed library SHA-256: ${target}`);
+      assert.match(runtime.os ?? '', /^.+$/, `SDK host OS: ${target}`);
+      assert.match(runtime.cpu ?? '', target.endsWith('arm64') ? /^arm64$/i : /^(AMD64|x86_64)$/i,
+        `SDK host CPU: ${target}`);
+    }
+    assert.equal(report.packageSha256, packageDigest ?? runtime.librarySha256, `tested package SHA-256: ${target}`);
+    reports[target] = { ...report, ciJob: job };
+  }
+  return reports;
 }
 
 export function assemble(directory, androidDirectory, windowsDirectory, conformanceDirectory, run, jobs) {
@@ -167,8 +218,9 @@ export function assemble(directory, androidDirectory, windowsDirectory, conforma
   };
   ids.add(sdkId);
   const conformance = checkConformance(conformanceDirectory, run, jobs.macos, ids);
+  const consumers = checkConsumerConformance(run, jobs, android, windowsSdk, conformance.metadata.corpusSha256);
   const report = { schemaVersion: 1, package: pkg.name, version: pkg.version, ...run, checks, archives, android,
-    windowsSdk, conformance: conformance.metadata };
+    windowsSdk, conformance: { ...conformance.metadata, consumers } };
   return { report, conformanceBytes: conformance.bytes };
 }
 

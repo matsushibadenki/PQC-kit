@@ -22,6 +22,8 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))
 const corpus = readFileSync(new URL('../../swift/Tests/PQCKitTests/Profile1/conformance-v1.json', import.meta.url));
 const corpusSha256 = createHash('sha256').update(corpus).digest('hex');
 const caseCount = JSON.parse(corpus).cases.length;
+const caseIds = JSON.parse(corpus).cases.map(item => item.id);
+const tauriGuestSha = createHash('sha256').update(readFileSync(new URL('../../tauri2/index.js', import.meta.url))).digest('hex');
 const cli = fileURLToPath(new URL('candidate.mjs', import.meta.url));
 
 function fixture(t) {
@@ -71,7 +73,22 @@ function fixture(t) {
   };
   writeFileSync(conformancePath, JSON.stringify(conformance));
   const macos = { result: 'success', outputs: { 'conformance-artifact-id': '8', 'conformance-attempt': '1' } };
-  const candidateJobs = { ...jobs, macos, 'windows-sdk': windows };
+  const consumerReport = (target, runtime, packageSha256, names) => JSON.stringify({
+    schemaVersion: 1, profile: 1, commit: run.commit, corpusSha256,
+    target, runtime, packageSha256, results: Object.fromEntries(names.map(name => [name, caseIds])),
+  });
+  const webview = target => consumerReport(target, { os: '1.2.3', webview: '2.3.4' }, tauriGuestSha, ['tauri']);
+  const cSdk = (target, cpu, sha) => consumerReport(target, { os: '1.2.3', cpu, librarySha256: sdkHash }, sha, ['c', 'cpp']);
+  macos.outputs['tauri-conformance'] = webview('tauri-darwin-arm64');
+  macos.outputs['c-sdk-conformance'] = cSdk('c-sdk-darwin-arm64', 'arm64', sdkHash);
+  windows.outputs.conformance = cSdk('c-sdk-win32-x64', 'AMD64', sdkHash);
+  const android = { ...jobs.android, outputs: { ...jobs.android.outputs,
+    conformance: consumerReport('android-arm64-v8a', { api: 35, systemAbi: 'x86_64', packageAbi: 'arm64-v8a',
+      nativeBridge: 'libndk_translation.so', fingerprint: 'test-image', pageSize: 4096 },
+    jobs.android.outputs.sha256, ['java']) } };
+  const candidateJobs = { ...jobs, android, macos, 'windows-sdk': windows,
+    'linux-webview': { result: 'success', outputs: { conformance: webview('tauri-linux-x64') } },
+    'windows-webview': { result: 'success', outputs: { conformance: webview('tauri-win32-x64') } } };
   const assembleWith = (evidence = candidateJobs) => assemble(directory, androidDirectory, windowsDirectory,
     conformanceDirectory, run, evidence);
   const output = join(root, 'result');
@@ -86,7 +103,7 @@ function fixture(t) {
 }
 
 test('CLI preserves the conformance report and links the SDKs and Node archives', t => {
-  const { output, run, runCli, conformance, conformancePath } = fixture(t);
+  const { output, run, runCli, candidateJobs, conformance, conformancePath } = fixture(t);
   const result = runCli();
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(readFileSync(join(output, 'verification.json')));
@@ -104,10 +121,16 @@ test('CLI preserves the conformance report and links the SDKs and Node archives'
     consumer: { attemptUrl: run.runUrl + '/attempts/2', tests: sdkTests } });
   const originalReport = readFileSync(conformancePath);
   assert.deepEqual(readFileSync(join(output, 'pqc-profile1.json')), originalReport);
-  assert.deepEqual(report.conformance, { ...conformance,
+  const { consumers, ...primary } = report.conformance;
+  assert.deepEqual(primary, { ...conformance,
     filename: 'pqc-profile1.json', sha256: createHash('sha256').update(originalReport).digest('hex'),
     artifactId: '8', artifactUrl: run.runUrl + '/artifacts/8', attemptUrl: run.runUrl + '/attempts/1',
   });
+  assert.deepEqual(consumers['android-arm64-v8a'].results.java, caseIds);
+  assert.deepEqual(consumers['c-sdk-win32-x64'].results, { c: caseIds, cpp: caseIds });
+  assert.deepEqual(consumers['tauri-darwin-arm64'].results.tauri, caseIds);
+  assert.equal(Object.keys(consumers).length, 6);
+  assert.equal(consumers['android-arm64-v8a'].packageSha256, candidateJobs.android.outputs.sha256);
   assert.equal(readFileSync(join(output, 'SHA256SUMS'), 'utf8'),
     report.archives.map(a => createHash('sha256').update(a.target).digest('hex') + '  ' + a.filename + '\n').join('')
     + jobs.android.outputs.sha256 + '  library-release.aar\n'
@@ -158,6 +181,29 @@ test('Android requires a successful build and the exact verified AAR bytes', t =
   assert.throws(() => check(jobs.android), /downloaded AAR differs/);
   rmSync(path);
   assert.throws(() => check(jobs.android), /expected the release AAR/);
+});
+
+test('every installed consumer is required and must attest to the same corpus and package', t => {
+  const { candidateJobs, assembleWith, runCli, output } = fixture(t);
+  for (const [job, key] of [
+    ['android', 'conformance'], ['macos', 'c-sdk-conformance'], ['macos', 'tauri-conformance'],
+    ['linux-webview', 'conformance'], ['windows-webview', 'conformance'], ['windows-sdk', 'conformance'],
+  ]) {
+    const original = candidateJobs[job];
+    const changed = raw => ({ ...candidateJobs, [job]: { ...original, outputs: { ...original.outputs, [key]: raw } } });
+    assert.throws(() => assembleWith(changed(undefined)), /required consumer conformance report/);
+    const report = JSON.parse(original.outputs[key]);
+    for (const [fields, error] of [
+      [{ corpusSha256: '0'.repeat(64) }, /consumer conformance corpus SHA-256/],
+      [{ commit: '0'.repeat(40) }, /consumer conformance commit/],
+      [{ results: {} }, /required consumer implementations/],
+      [{ results: Object.fromEntries(Object.keys(report.results).map(name => [name, caseIds.slice(1)])) }, /consumer conformance cases/],
+      [{ packageSha256: '0'.repeat(64) }, /tested package SHA-256/],
+    ]) {
+      assert.throws(() => assembleWith(changed(JSON.stringify({ ...report, ...fields }))), error);
+    }
+    assertNoRecord(runCli(changed(undefined)), output, /required consumer conformance report/);
+  }
 });
 
 test('Windows SDK requires both consumers and the exact downloaded ZIP', t => {

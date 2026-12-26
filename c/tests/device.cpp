@@ -1,5 +1,6 @@
 #include <pqc_kit.h>
 #include "approval.h"
+#include "conformance.h"
 #ifdef _WIN32
 #include "windows_login.h"
 #endif
@@ -94,6 +95,7 @@ static void respond(const char *fixture_path, std::string_view account, std::str
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && std::strcmp(argv[1], "--conformance") == 0) return profile_conformance(argc, argv);
     try {
         if (pqc_kit_abi_version() != PQC_KIT_ABI_VERSION) throw std::runtime_error("C ABI version mismatch");
 #ifdef _WIN32

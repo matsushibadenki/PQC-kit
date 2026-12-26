@@ -30,6 +30,12 @@ on:
       conformance-attempt:
         description: Run attempt that produced the conformance report
         value: ${{ jobs.interop.outputs.conformance-attempt }}
+      c-sdk-conformance:
+        description: Conformance report from the installed macOS C and C++ SDK
+        value: ${{ jobs.interop.outputs.c-sdk-conformance }}
+      tauri-conformance:
+        description: Conformance report from WKWebView
+        value: ${{ jobs.interop.outputs.tauri-conformance }}
 
 permissions:
   contents: read
@@ -41,6 +47,8 @@ jobs:
     outputs:
       conformance-artifact-id: ${{ steps.conformance-upload.outputs.artifact-id }}
       conformance-attempt: ${{ steps.conformance.outputs.attempt }}
+      c-sdk-conformance: ${{ steps.c-sdk-conformance.outputs.report }}
+      tauri-conformance: ${{ steps.tauri-conformance.outputs.report }}
     env:
       RUSTUP_TOOLCHAIN: '1.99.1'
     steps:
@@ -80,6 +88,7 @@ jobs:
           cargo build --locked -p pqc-login
           node --test login/login.test.mjs
       - name: Test the installed C and C++ SDK and per-login approval
+        id: c-sdk-conformance
         run: |
           cmake -S c -B target/c-build -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/pqc-sdk"
           cmake --build target/c-build --config Release
@@ -89,6 +98,9 @@ jobs:
             -DPQC_LOGIN_SERVER="$PWD/target/debug/pqc-login"
           cmake --build target/c-consumers --config Release
           ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error
+          python3 c/tests/run-conformance.py target/c-consumers/pqc_c target/c-consumers/pqc_cpp \
+            "$RUNNER_TEMP/pqc-sdk/lib/libpqc_kit_ffi.dylib" "$RUNNER_TEMP/pqc-c-sdk-profile1.json"
+          echo "report=$(cat "$RUNNER_TEMP/pqc-c-sdk-profile1.json")" >> "$GITHUB_OUTPUT"
       - name: Test Swift X-Wing vectors and exchange with Node
         run: node tests/interop.mjs
       - name: Run shared Profile 1 conformance cases
@@ -108,8 +120,12 @@ jobs:
       - name: Test single-use Tauri approval and document handles
         run: cargo test --locked -p tauri-plugin-pqc-kit --test commands
       - name: Check document handle isolation in two WKWebViews
+        id: tauri-conformance
         working-directory: tests/tauri-webview
+        env:
+          PQC_TAURI_REPORT: ${{ runner.temp }}/pqc-tauri-profile1.json
         run: |
           npm ci --no-audit --no-fund
           npm run build
           node run-host.mjs
+          echo "report=$(cat "$PQC_TAURI_REPORT")" >> "$GITHUB_OUTPUT"

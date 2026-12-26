@@ -2,7 +2,7 @@
   "name": "pqc-webview-test",
   "private": true,
   "scripts": {
-    "build": "esbuild guest.js --bundle --format=esm --preserve-symlinks --outfile=web/guest.js"
+    "build": "esbuild guest.js --bundle --format=esm --loader:.bin=binary --loader:.pub=binary --outfile=web/guest.js"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

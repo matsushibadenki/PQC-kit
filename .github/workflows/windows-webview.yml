@@ -17,6 +17,10 @@ on:
     paths: *webview_paths
   workflow_dispatch:
   workflow_call:
+    outputs:
+      conformance:
+        description: Conformance report from WebView2
+        value: ${{ jobs.webview2.outputs.conformance }}
 
 permissions:
   contents: read
@@ -25,6 +29,8 @@ jobs:
   webview2:
     runs-on: windows-2025
     timeout-minutes: 45
+    outputs:
+      conformance: ${{ steps.conformance.outputs.report }}
     env:
       RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -59,5 +65,10 @@ jobs:
           $setup = Start-Process $installer -ArgumentList '/silent', '/install' -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "WebView2 installation exited with $($setup.ExitCode)" }
       - name: Check document handles in WebView2
-        shell: cmd
-        run: call tests\tauri-webview\run-windows.cmd
+        id: conformance
+        env:
+          PQC_TAURI_REPORT: ${{ runner.temp }}/pqc-tauri-profile1.json
+        run: |
+          cmd /c tests\tauri-webview\run-windows.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "report=$(Get-Content -Raw $env:PQC_TAURI_REPORT)" >> $env:GITHUB_OUTPUT

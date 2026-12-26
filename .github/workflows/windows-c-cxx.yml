@@ -8,6 +8,7 @@ on:
       - 'rust/**'
       - 'login/**'
       - 'swift/Tests/PQCKitTests/Profile1/**'
+      - 'tests/profile1_evidence.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
   push:
@@ -28,6 +29,9 @@ on:
       consumer:
         description: CTest results from the separate MSVC consumer job
         value: ${{ jobs.consumers.outputs.consumer }}
+      conformance:
+        description: Conformance report from the downloaded Windows SDK
+        value: ${{ jobs.consumers.outputs.conformance }}
 
 permissions:
   contents: read
@@ -79,6 +83,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
     outputs:
       consumer: ${{ steps.results.outputs.consumer }}
+      conformance: ${{ steps.conformance.outputs.report }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +127,17 @@ jobs:
           }
           ctest --test-dir target/c-consumers -C Release --output-on-failure --no-tests=error `
             --output-junit "$env:RUNNER_TEMP/pqc-windows-tests.xml"
+      - name: Apply Profile 1 conformance to the downloaded Windows SDK
+        id: conformance
+        env:
+          SDK_SHA256: ${{ needs.package.outputs.sha256 }}
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'pqc-c-sdk-profile1.json'
+          python c/tests/run-conformance.py target/c-consumers/pqc_c/Release/pqc_c.exe `
+            target/c-consumers/pqc_cpp/Release/pqc_cpp.exe `
+            "$env:RUNNER_TEMP/pqc-windows-sdk/bin/pqc_kit_ffi.dll" $report --sdk-sha256 $env:SDK_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "report=$(Get-Content -Raw $report)" >> $env:GITHUB_OUTPUT
       - name: Record C and C++ test results
         id: results
         env:

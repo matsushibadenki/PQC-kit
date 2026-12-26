@@ -20,6 +20,8 @@ import java.util.Arrays;
 import javax.crypto.AEADBadTagException;
 import org.pqckit.DeviceSignerStore;
 import org.pqckit.PqcKit;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class Profile1Instrumentation extends Instrumentation {
     private Bundle arguments;
@@ -33,7 +35,9 @@ public final class Profile1Instrumentation extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if (arguments.containsKey("rotationRun")) {
+            if (arguments.containsKey("profileConformance")) {
+                checkConformance(result);
+            } else if (arguments.containsKey("rotationRun")) {
                 String origin = arguments.getString("loginOrigin");
                 String run = arguments.getString("rotationRun");
                 if (arguments.containsKey("resumeRotation")) {
@@ -76,6 +80,56 @@ public final class Profile1Instrumentation extends Instrumentation {
 
     private static void check(boolean ok, String operation) {
         if (!ok) throw new AssertionError(operation);
+    }
+
+    private void checkConformance(Bundle result) throws Exception {
+        byte[] raw = fixture("conformance-v1.json");
+        JSONObject corpus = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        check(corpus.getInt("schemaVersion") == 1 && corpus.getInt("profile") == 1, "Profile 1 corpus");
+        byte[] seed = fixture("recipient.seed");
+        byte[] envelope = fixture("envelope.bin");
+        byte[] signature = fixture("signature.bin");
+        byte[] plaintext = fixture("plaintext.bin");
+        byte[] publicKey = fixture("signer.pub");
+        JSONArray cases = corpus.getJSONArray("cases");
+        JSONArray passed = new JSONArray();
+        for (int i = 0; i < cases.length(); i++) {
+            JSONObject item = cases.getJSONObject(i);
+            String id = item.getString("id");
+            String operation = item.getString("operation");
+            String expected = item.getString("expected");
+            boolean open = operation.equals("open");
+            byte[] input = (open ? envelope : signature).clone();
+            byte[] message = envelope.clone();
+            byte[] key = publicKey;
+            switch (item.getString("mutation")) {
+                case "original": break;
+                case "flip": input[item.getInt("at")] ^= 1; break;
+                case "truncate": input = Arrays.copyOf(input, item.getInt("at")); break;
+                case "appendZero": input = Arrays.copyOf(input, input.length + 1); break;
+                case "flipMessage": message[item.getInt("at")] ^= 1; break;
+                case "truncateKey": key = Arrays.copyOf(key, item.getInt("at")); break;
+                default: throw new AssertionError("Unknown mutation in " + id);
+            }
+            if (open && expected.equals("plaintext")) {
+                check(Arrays.equals(PqcKit.open(seed, input), plaintext), id);
+            } else if (open && expected.equals("reject")) {
+                try {
+                    PqcKit.open(seed, input);
+                    throw new AssertionError("Unexpected plaintext in " + id);
+                } catch (GeneralSecurityException error) {
+                    check("invalid or unauthenticated envelope".equals(error.getMessage()), id);
+                }
+            } else if (operation.equals("verify") && (expected.equals("valid") || expected.equals("reject"))) {
+                check(PqcKit.verify(key, message, input) == expected.equals("valid"), id);
+            } else {
+                throw new AssertionError("Unknown operation or expected outcome in " + id);
+            }
+            passed.put(id);
+        }
+        result.putString("profile1_cases", passed.toString());
+        result.putString("profile1_digest",
+            Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(raw), Base64.NO_WRAP));
     }
 
     private void checkDeviceLogin(Bundle result) throws Exception {

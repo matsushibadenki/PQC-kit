@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { checkConformance } from './conformance.js';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { PQCDocument, publicKeys } from 'pqc-kit-tauri';
 
@@ -161,6 +162,7 @@ async function checkDocuments() {
   for (const doc of live) {
     await expectUnknown(() => doc.sign(), 'Sign after owner release');
   }
+  if (await invoke('conformance_enabled')) await checkConformance();
   await invoke('finish', { result: { Ok: null } });
 }
 

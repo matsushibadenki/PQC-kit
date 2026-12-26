@@ -13,6 +13,7 @@ on:
       - 'nodejs/Cargo.toml'
       - 'tauri2/Cargo.toml'
       - 'tests/tauri-webview/Cargo.toml'
+      - 'tests/profile1_evidence.py'
       - 'swift/Tests/PQCKitTests/Profile1/**'
   push:
     branches: [main]
@@ -29,6 +30,9 @@ on:
       attempt:
         description: Run attempt that produced the AAR
         value: ${{ jobs.build.outputs.attempt }}
+      conformance:
+        description: Installed Java consumer's Profile 1 report
+        value: ${{ jobs.build.outputs.conformance }}
 
 permissions:
   contents: read
@@ -43,6 +47,7 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.verify.outputs.sha256 }}
       attempt: ${{ steps.verify.outputs.attempt }}
+      conformance: ${{ steps.conformance.outputs.report }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,3 +89,25 @@ jobs:
           name: pqc-android-arm64-v8a-${{ github.run_attempt }}
           path: android/library/build/outputs/aar/library-release.aar
           if-no-files-found: error
+      - name: Run the AAR conformance suite on Android API 35
+        id: conformance
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" emulator platform-tools "$image"
+          sudo chown "$(id -u)" /dev/kvm
+          echo no | "$sdk/avdmanager" create avd --name pqc-profile1 --package "$image"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" start-server
+          "$ANDROID_HOME/emulator/emulator" -avd pqc-profile1 -port 5554 -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/pqc-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; tail -30 "$RUNNER_TEMP/pqc-emulator.log"' EXIT
+          timeout 180 "$adb" -s emulator-5554 wait-for-device
+          for i in $(seq 1 90); do
+            if [[ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$("$adb" -s emulator-5554 shell getprop sys.boot_completed)" = 1
+          python3 android/run-conformance.py emulator-5554 "$RUNNER_TEMP/pqc-android-profile1.json"
+          echo "report=$(cat "$RUNNER_TEMP/pqc-android-profile1.json")" >> "$GITHUB_OUTPUT"

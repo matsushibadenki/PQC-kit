@@ -35,11 +35,19 @@ The independent review is pending. The hosted workflow verifies release candidat
 node tests/profile1-conformance.mjs
 ```
 
-Run at the repository root with Node.js 20+, Cargo and the C toolchain, and macOS 26+ with a compatible Swift toolchain for Swift. Append `rust`, `node` or `swift` to run selected implementations. The command checks the seven fixture hashes, exercises the selected implementations, and writes a JSON report to stdout on success. The report records the commit, whether the working tree was clean, the corpus digest, the host and the tested implementations. macOS CI publishes the same report. Android, Tauri and C/C++ have separate functional tests. Extending the shared case set to those entry points is tracked in the roadmap.
+Run at the repository root with Node.js 20+, Cargo and the C toolchain, and macOS 26+ with a compatible Swift toolchain for Swift. Append `rust`, `node` or `swift` to run selected implementations. The command checks the seven fixture hashes, exercises the selected implementations, and writes a JSON report to stdout on success. The report records the commit, whether the working tree was clean, the corpus digest, the host and the tested implementations. macOS CI publishes the same report.
 
-リポジトリのルートで、Node.js 20以降・Cargo・Cツールチェーンを使って実行します。SwiftにはmacOS 26以降と対応するSwiftツールチェーンが必要です。`rust`、`node`、`swift` を指定すると対象を選べます。7つの固定データのハッシュを照合し、成功時にコミット、作業ツリーの状態、コーパスのダイジェスト、実行環境、実装ごとの結果をJSONで出力します。macOS CIもこの記録を公開します。Android・Tauri・C/C++には個別の機能テストがあり、共通ケースの適用はロードマップで追跡します。
+リポジトリのルートで、Node.js 20以降・Cargo・Cツールチェーンを使って実行します。SwiftにはmacOS 26以降と対応するSwiftツールチェーンが必要です。`rust`、`node`、`swift` を指定すると対象を選べます。7つの固定データのハッシュを照合し、成功時にコミット、作業ツリーの状態、コーパスのダイジェスト、実行環境、実装ごとの結果をJSONで出力します。macOS CIもこの記録を公開します。
 
-在仓库根目录使用 Node.js 20+、Cargo 及 C 工具链执行。Swift 需要 macOS 26+ 及兼容的 Swift 工具链。可通过 `rust`、`node` 或 `swift` 选择实现。命令校验七份固定数据的摘要，成功后输出 JSON，包含提交、工作区状态、语料库摘要、主机环境和各实现的结果。macOS CI 同样发布该记录。Android、Tauri 和 C/C++ 已有独立功能测试，将共用用例扩展到这些入口的工作列入路线图。
+在仓库根目录使用 Node.js 20+、Cargo 及 C 工具链执行。Swift 需要 macOS 26+ 及兼容的 Swift 工具链。可通过 `rust`、`node` 或 `swift` 选择实现。命令校验七份固定数据的摘要，成功后输出 JSON，包含提交、工作区状态、语料库摘要、主机环境和各实现的结果。macOS CI 同样发布该记录。
+
+### Installed consumers · インストール済みの利用側 · 已安装的使用方
+
+The release candidate record contains the exact passed case IDs under `conformance.consumers` for Android Java (API 35 x86_64 emulator with the ARM64 native bridge), Tauri (WKWebView, WebKitGTK and WebView2), and C and C++ (macOS arm64 and Windows x64 MSVC). Android compares the installed APK's bytes and its included JNI library with the release build. Tauri packs the JavaScript dependency during installation and checks the published plugin interface through a real WebView. The C and C++ tests link to the installed macOS library or the downloaded Windows SDK. The record checks each target's commit, corpus digest, package digest and passed case IDs.
+
+リリース候補記録の `conformance.consumers` に、Android Java（API 35のx86_64エミュレータとARM64ネイティブブリッジ）、Tauri（WKWebView・WebKitGTK・WebView2）、C・C++（macOS arm64・Windows x64 MSVC）の合格ケースIDを記録します。Androidではインストール済みAPKと同梱のJNIライブラリをリリースビルドと照合します。TauriではJS依存をパックしてインストールし、実際のWebViewから公開プラグインAPIを呼びます。C・C++ではインストール済みのmacOSライブラリまたは取得したWindows SDKにリンクします。記録の集約時にコミット、コーパスと配布物のハッシュ、合格ケースIDを各環境で照合します。
+
+候选版本记录在 `conformance.consumers` 中保留精确的通过用例 ID，涵盖 Android Java（API 35 x86_64 模拟器与 ARM64 原生桥接）、Tauri（WKWebView、WebKitGTK、WebView2）以及 C 和 C++（macOS arm64、Windows x64 MSVC）。Android 核对已安装的 APK 和内含 JNI 库与发行构建一致。Tauri 安装打包的 JavaScript 依赖，在实际 WebView 中调用插件公开接口。C/C++ 测试链接已安装的 macOS 库或下载的 Windows SDK。汇总时逐个核对提交、语料库与制品摘要及通过的用例 ID。
 
 ### Corpus v1 · コーパスv1 · 语料库 v1
 

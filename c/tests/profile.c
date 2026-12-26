@@ -1,5 +1,6 @@
 #include "pqc_kit.h"
 #include "approval.h"
+#include "conformance.h"
 #ifdef _WIN32
 #include "windows_login.h"
 #endif
@@ -165,6 +166,7 @@ static int respond(const char *seed_path, const char *account, const char *audie
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "--conformance") == 0) return profile_conformance(argc, argv);
     CHECK(pqc_kit_abi_version() == PQC_KIT_ABI_VERSION);
 #ifdef _WIN32
     if (argc > 1 && strncmp(argv[1], "--windows-", 10) == 0) return windows_login(argc, argv);
