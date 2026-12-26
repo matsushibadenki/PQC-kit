@@ -129,8 +129,8 @@ async function checkOtherPanel() {
   const input = new PQCDocument(id);
   const pending = trackCall(() => sign ? input.sign() : input.open());
   pending.promise.then(
-    () => invoke('finish', { result: { Err: 'Old command returned before close' } }),
-    error => invoke('finish', { result: { Err: String(error) } })
+    () => invoke('original_request_settled', { outcome: 'success' }),
+    error => invoke('original_request_settled', { outcome: String(error) })
   );
   await invoke('ready_to_close', { input: id, handles: [plaintext.rid, envelope.rid], callbacks: pending.ids });
 }

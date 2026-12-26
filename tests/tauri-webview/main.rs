@@ -301,6 +301,19 @@ async fn ready_to_close(
 }
 
 #[tauri::command]
+fn original_request_settled(app: AppHandle, panels: State<'_, Panels>, outcome: String) {
+    // The old page may still run its own fetch continuation after its native
+    // window has closed. The replacement independently checks its callback map.
+    if matches!(
+        *panels.peer_stage.borrow(),
+        PeerStage::Original | PeerStage::ReadyToClose(_)
+    ) {
+        eprintln!("Original request completed before its window closed: {outcome}");
+        app.exit(1);
+    }
+}
+
+#[tauri::command]
 fn finish(app: AppHandle, webview: Webview, panels: State<'_, Panels>, result: Result<(), String>) {
     let stage = *panels.peer_stage.borrow();
     match (webview.label(), result) {
@@ -378,6 +391,7 @@ fn main() {
             reopen_peer,
             peer_handles,
             ready_to_close,
+            original_request_settled,
             arm_pending,
             resume_pending,
             replacement_input,

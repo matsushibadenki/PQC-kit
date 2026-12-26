@@ -96,7 +96,11 @@ jobs:
           image='system-images;android-35;google_apis;x86_64'
           "$sdk/sdkmanager" emulator platform-tools "$image"
           sudo chown "$(id -u)" /dev/kvm
-          echo no | "$sdk/avdmanager" create avd --name pqc-profile1 --package "$image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/pqc-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/avdmanager" create avd --name pqc-profile1 --package "$image" --device pixel_6
+          test -f "$ANDROID_AVD_HOME/pqc-profile1.ini"
           adb="$ANDROID_HOME/platform-tools/adb"
           "$adb" start-server
           "$ANDROID_HOME/emulator/emulator" -avd pqc-profile1 -port 5554 -no-window -no-audio \
