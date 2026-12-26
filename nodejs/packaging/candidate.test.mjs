@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,10 @@ const sdk = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x01]);
 const sdkTests = { c_profile: 'success', cpp_profile: 'success', c_http_login: 'success', cpp_http_login: 'success' };
 const sdkHash = createHash('sha256').update(sdk).digest('hex');
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
+const corpus = readFileSync(new URL('../../swift/Tests/PQCKitTests/Profile1/conformance-v1.json', import.meta.url));
+const corpusSha256 = createHash('sha256').update(corpus).digest('hex');
+const caseCount = JSON.parse(corpus).cases.length;
+const cli = fileURLToPath(new URL('candidate.mjs', import.meta.url));
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'pqc candidate-'));
@@ -52,17 +56,39 @@ function fixture(t) {
   const consumer = { commit: run.commit, attempt: '2', artifactId: '7', sha256: sdkHash, tests: sdkTests };
   const windows = { result: 'success', outputs: { 'artifact-id': '7', attempt: '1', sha256: sdkHash,
     consumer: JSON.stringify(consumer) } };
-  const candidateJobs = { ...jobs, 'windows-sdk': windows };
-  return { directory, androidDirectory, windowsDirectory, root, run, candidateJobs, consumer, windows };
+  const conformanceDirectory = join(root, 'conformance report');
+  mkdirSync(conformanceDirectory);
+  const conformancePath = join(conformanceDirectory, 'pqc-profile1.json');
+  const conformance = {
+    schemaVersion: 1, profile: 1, corpusSha256, commit: run.commit, workingTreeClean: true,
+    platform: 'darwin', osRelease: '25.6.0', arch: 'arm64',
+    results: {
+      rust: { runtime: 'rustc 1.99.1 (test)', cases: caseCount, result: 'success' },
+      node: { runtime: 'v22.24.0', cases: caseCount, result: 'success' },
+      swift: { runtime: 'Apple Swift version 6.3.3 (test)\nTarget: arm64-apple-macosx26.0',
+        cases: caseCount, result: 'success' }
+    },
+  };
+  writeFileSync(conformancePath, JSON.stringify(conformance));
+  const macos = { result: 'success', outputs: { 'conformance-artifact-id': '8', 'conformance-attempt': '1' } };
+  const candidateJobs = { ...jobs, macos, 'windows-sdk': windows };
+  const assembleWith = (evidence = candidateJobs) => assemble(directory, androidDirectory, windowsDirectory,
+    conformanceDirectory, run, evidence);
+  const output = join(root, 'result');
+  const runCli = (evidence = candidateJobs) => spawnSync(process.execPath,
+    [cli, directory, androidDirectory, windowsDirectory, conformanceDirectory, output], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_SHA: run.commit,
+        GITHUB_SERVER_URL: 'https://example.invalid', GITHUB_REPOSITORY: 'test/repo', GITHUB_RUN_ID: '42',
+        GITHUB_RUN_ATTEMPT: '2', PQC_JOB_RESULTS: JSON.stringify(evidence) }
+    });
+  return { directory, androidDirectory, windowsDirectory, run, candidateJobs, consumer, windows,
+    conformancePath, conformance, assembleWith, output, runCli };
 }
 
-test('CLI links the Windows SDK, Android AAR, five Node archives and consumer test results', t => {
-  const { directory, androidDirectory, windowsDirectory, root, run, candidateJobs } = fixture(t);
-  const output = join(root, 'result');
-  const cli = fileURLToPath(new URL('candidate.mjs', import.meta.url));
-  execFileSync(process.execPath, [cli, directory, androidDirectory, windowsDirectory, output], { cwd: root, env: { ...process.env, GITHUB_SHA: run.commit,
-    GITHUB_SERVER_URL: 'https://example.invalid', GITHUB_REPOSITORY: 'test/repo', GITHUB_RUN_ID: '42',
-    GITHUB_RUN_ATTEMPT: '2', PQC_JOB_RESULTS: JSON.stringify(candidateJobs) } });
+test('CLI preserves the conformance report and links the SDKs and Node archives', t => {
+  const { output, run, runCli, conformance, conformancePath } = fixture(t);
+  const result = runCli();
+  assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(readFileSync(join(output, 'verification.json')));
   assert.deepEqual(report.archives.map(a => a.target), platforms);
   assert.equal(report.commit, run.commit);
@@ -76,6 +102,12 @@ test('CLI links the Windows SDK, Android AAR, five Node archives and consumer te
     filename: 'pqc-kit-windows-x64-msvc-1.zip', artifactId: '7', sha256: sdkHash,
     artifactUrl: run.runUrl + '/artifacts/7', attemptUrl: run.runUrl + '/attempts/1',
     consumer: { attemptUrl: run.runUrl + '/attempts/2', tests: sdkTests } });
+  const originalReport = readFileSync(conformancePath);
+  assert.deepEqual(readFileSync(join(output, 'pqc-profile1.json')), originalReport);
+  assert.deepEqual(report.conformance, { ...conformance,
+    filename: 'pqc-profile1.json', sha256: createHash('sha256').update(originalReport).digest('hex'),
+    artifactId: '8', artifactUrl: run.runUrl + '/artifacts/8', attemptUrl: run.runUrl + '/attempts/1',
+  });
   assert.equal(readFileSync(join(output, 'SHA256SUMS'), 'utf8'),
     report.archives.map(a => createHash('sha256').update(a.target).digest('hex') + '  ' + a.filename + '\n').join('')
     + jobs.android.outputs.sha256 + '  library-release.aar\n'
@@ -89,30 +121,30 @@ test('CLI links the Windows SDK, Android AAR, five Node archives and consumer te
 });
 
 test('incomplete checks and receipts for the wrong source, runtime or archive fail closed', t => {
-  const { directory, androidDirectory, windowsDirectory, run, candidateJobs } = fixture(t);
+  const { directory, candidateJobs, assembleWith } = fixture(t);
   const path = join(directory, 'pqc-check-darwin-arm64-node24', 'receipt.json');
   const original = JSON.parse(readFileSync(path));
   for (const field of [{ commit: '0'.repeat(40) }, { runUrl: 'another run' }, { attempt: '3' },
     { artifactId: '55' }, { sha256: '0'.repeat(64) }, { archive: '../other.tgz' }, { node: '20.5.0' }]) {
     writeFileSync(path, JSON.stringify({ ...original, ...field }));
-    assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, candidateJobs), assert.AssertionError);
+    assert.throws(() => assembleWith(), assert.AssertionError);
   }
   writeFileSync(path, JSON.stringify(original));
   for (const result of ['failure', 'cancelled', 'skipped']) {
-    assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, { ...candidateJobs, macos: { result } }), /required CI job/);
+    assert.throws(() => assembleWith({ ...candidateJobs, macos: { result } }), /required CI job/);
   }
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
     const postgresJob = result ? { result } : undefined;
-    assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, { ...candidateJobs, 'postgres-inbox': postgresJob }),
+    assert.throws(() => assembleWith({ ...candidateJobs, 'postgres-inbox': postgresJob }),
       /required CI job: postgres-inbox/);
   }
   rmSync(join(directory, 'pqc-check-win32-x64-node20'), { recursive: true });
-  assert.throws(() => assemble(directory, androidDirectory, windowsDirectory, run, candidateJobs), /exactly ten/);
+  assert.throws(() => assembleWith(), /exactly ten/);
 });
 
 test('Android requires a successful build and the exact verified AAR bytes', t => {
-  const { directory, androidDirectory, windowsDirectory, run, candidateJobs } = fixture(t);
-  const check = android => assemble(directory, androidDirectory, windowsDirectory, run, { ...candidateJobs, android });
+  const { androidDirectory, candidateJobs, assembleWith } = fixture(t);
+  const check = android => assembleWith({ ...candidateJobs, android });
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
     assert.throws(() => check(result && { result }), /required CI job: android/);
   }
@@ -129,8 +161,8 @@ test('Android requires a successful build and the exact verified AAR bytes', t =
 });
 
 test('Windows SDK requires both consumers and the exact downloaded ZIP', t => {
-  const { directory, androidDirectory, windowsDirectory, run, candidateJobs, consumer, windows } = fixture(t);
-  const check = job => assemble(directory, androidDirectory, windowsDirectory, run,
+  const { windowsDirectory, candidateJobs, consumer, windows, assembleWith } = fixture(t);
+  const check = job => assembleWith(
     { ...candidateJobs, 'windows-sdk': job });
   assert.throws(() => check({ result: 'failure' }), /required CI job: windows-sdk/);
   for (const change of [
@@ -145,3 +177,41 @@ test('Windows SDK requires both consumers and the exact downloaded ZIP', t => {
   writeFileSync(join(windowsDirectory, 'sdk.zip'), Buffer.concat([sdk, Buffer.from([0])]));
   assert.throws(() => check(windows), /downloaded Windows SDK ZIP differs/);
 });
+
+test('candidate CLI leaves no record when mandatory conformance evidence fails', async t => {
+  const { output, candidateJobs, conformance, conformancePath, runCli } = fixture(t);
+  const { results } = conformance;
+  const nodeResult = fields => ({ results: { ...results, node: { ...results.node, ...fields } } });
+  const omitImplementation = { rust: results.rust, node: results.node };
+  for (const [scenario, change, expected] of [
+    ['different commit', { commit: '0'.repeat(40) }, /conformance report source commit/],
+    ['different corpus SHA-256', { corpusSha256: '0'.repeat(64) }, /conformance report corpus SHA-256/],
+    ['dirty checkout', { workingTreeClean: false }, /conformance report checkout was dirty/],
+    ['wrong platform', { platform: 'linux' }, /conformance report platform/],
+    ['wrong architecture', { arch: 'x64' }, /conformance report architecture/],
+    ['wrong OS version', { osRelease: '24.6.0' }, /conformance report macOS 26 release/],
+    ['wrong runtime', nodeResult({ runtime: 'v24.1.0' }), /conformance runtime: node/],
+    ['too few cases', nodeResult({ cases: caseCount - 1 }), /conformance case count: node/],
+    ['missing implementation', { results: omitImplementation }, /required Rust, Node.js and Swift conformance results/],
+    ['skipped implementation', nodeResult({ result: 'skipped' }), /required conformance success: node/],
+    ['missing report file', null, /required Profile 1 conformance report/],
+  ]) {
+    await t.test(scenario, () => {
+      if (change) writeFileSync(conformancePath, JSON.stringify({ ...conformance, ...change }));
+      else rmSync(conformancePath);
+      assertNoRecord(runCli(), output, expected);
+    });
+  }
+  await t.test('missing artifact ID', () => {
+    assertNoRecord(runCli({ ...candidateJobs, macos: { result: 'success' } }), output, /required conformance report artifact ID/);
+  });
+  await t.test('skipped producer job', () => {
+    assertNoRecord(runCli({ ...candidateJobs, macos: { result: 'skipped' } }), output, /required CI job: macos/);
+  });
+});
+
+function assertNoRecord(result, output, expected) {
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, expected);
+  assert.equal(existsSync(output), false, 'candidate record directory must not be published');
+}

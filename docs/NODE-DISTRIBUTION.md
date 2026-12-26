@@ -72,6 +72,12 @@ Actionsで候補のブランチまたはタグを選び、**Release candidate ve
 
 在 Actions 中选择候选分支或标签，运行 **Release candidate verification**。工作流使用 Node.js 20 和 24 测试五种原生归档，同时运行 macOS 互操作测试、iOS 模拟器测试、Linux 和 Windows WebView 测试，以及 PostgreSQL 收件箱的并发投递和崩溃恢复测试。全部通过后，下载 `pqc-verification-<commit>-<attempt>`，核对 `verification.json` 中的完整提交哈希。每个归档条目都包含下载链接、`.tgz` 的 SHA-256、两个 Node.js 版本及对应的运行记录链接。
 
+The `conformance` entry contains the Profile 1 results for Rust, Node.js and Swift on macOS 26 arm64, with the producing artifact and attempt, runtime versions, and SHA-256 digests of the corpus and report. The verification artifact includes the original report as `pqc-profile1.json`. The assembly job compares the reported corpus digest with the candidate checkout and checks the commit, platform, runtimes, case counts and required results. A missing or skipped report or a mismatch prevents publication. CI checks those rejection paths with copies of the downloaded inputs before publishing the candidate record. [Conformance guide](RELEASE-ASSURANCE.md)
+
+`conformance` 欄には、macOS 26 arm64で実行したRust・Node.js・SwiftのProfile 1適合性結果、成果物と試行へのリンク、ランタイムの版、コーパスとレポートのSHA-256が入ります。元のレポートも `pqc-profile1.json` として同梱します。集約ジョブは候補コミットのコーパスからハッシュを計算し、対象コミット、環境、ランタイム、ケース数、必須結果を照合します。欠落・スキップ・不一致がある場合、検証記録は発行されません。CIでは取得した候補の入力を使い、発行前にこれらの拒否動作を確認します。
+
+`conformance` 字段包含在 macOS 26 arm64 上运行 Rust、Node.js 及 Swift 的 Profile 1 兼容性结果、制品及运行尝试链接、运行时版本，以及语料库和报告的 SHA-256。验证制品同时包含原始报告 `pqc-profile1.json`。汇总作业以候选提交的语料库计算摘要，核对提交、平台、运行时、用例数及必需结果。报告缺失、跳过或不一致均会阻止发布验证记录。CI 在发布前使用下载的候选输入复验这些拒绝路径。
+
 The `android` entry links to the verified arm64-v8a AAR. The `windowsSdk` entry links to the Windows x64 MSVC SDK ZIP, its build attempt and the four C and C++ test results from the separate MSVC consumer job. The record job downloads both artifacts by ID and recomputes the SHA-256 of the AAR and the original SDK ZIP. Place those files and the five extracted `.tgz` files beside `SHA256SUMS` for the command below. Keep the SDK ZIP intact when checking its digest. To verify one Node.js archive, run `test:packed` on its target platform with the digest from the record. Save the record and packages before the CI artifacts expire.
 
 `android` 欄には検証済みarm64-v8a AARへのリンクが入ります。`windowsSdk` 欄にはWindows x64 MSVC SDKのZIPへのリンク、ビルドの試行、別のMSVCジョブで実行したC・C++の4テストの結果が入ります。記録ジョブは両成果物をIDで取得し、AARとSDKの元のZIPのSHA-256を再計算します。照合する際はこの2ファイルと各成果物から取り出した5個の `.tgz` を `SHA256SUMS` と同じディレクトリに置いてください。SDKのZIPは展開する前のファイルを使います。Node.js配布物を1件だけ確認する場合は、対象環境で記録のダイジェストを指定して `test:packed` を実行できます。CIの保存期限までに記録と配布物を保管してください。

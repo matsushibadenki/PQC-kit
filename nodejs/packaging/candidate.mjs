@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { isEntryPoint } from './entrypoint.mjs';
 
@@ -12,6 +12,13 @@ const id = /^[1-9]\d*$/;
 const hexDigest = /^[a-f0-9]{64}$/;
 const filename = target => `${pkg.name}-${pkg.version}-${target}.tgz`;
 const json = value => JSON.stringify(value, null, 2) + '\n';
+const conformanceFilename = 'pqc-profile1.json';
+const profile1Corpus = new URL('../../swift/Tests/PQCKitTests/Profile1/conformance-v1.json', import.meta.url);
+const conformanceRuntimes = {
+  rust: /^rustc 1\.99\.1(?:\s|$)/,
+  node: /^v22\.\d+\.\d+$/,
+  swift: /^Apple Swift version \d+\.\d+(?:\.\d+)?[^\n]*\nTarget: arm64-apple-macosx\d+(?:\.\d+)*$/,
+};
 
 function context() {
   const { GITHUB_SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: runId,
@@ -38,7 +45,53 @@ export function recordConsumer(path, sha256, artifactId, output) {
   writeFileSync(output, json({ ...run, target, node: process.versions.node, artifactId, archive, sha256 }));
 }
 
-export function assemble(directory, androidDirectory, windowsDirectory, run, jobs) {
+function checkConformance(directory, run, macos, ids) {
+  const artifactId = macos.outputs?.['conformance-artifact-id'];
+  const attempt = macos.outputs?.['conformance-attempt'];
+  assert.match(artifactId ?? '', id, 'required conformance report artifact ID');
+  assert.ok(!ids.has(artifactId), 'conformance artifact ID reused by another package');
+  assert.match(attempt ?? '', id, 'conformance report attempt');
+  assert.ok(BigInt(attempt) <= BigInt(run.attempt), 'future conformance report attempt');
+  assert.ok(statSync(directory, { throwIfNoEntry: false })?.isDirectory(), 'required Profile 1 conformance report directory');
+  const files = readdirSync(directory, { withFileTypes: true });
+  assert.ok(files.length === 1 && files[0].isFile() && files[0].name === conformanceFilename,
+    'required Profile 1 conformance report');
+  const bytes = readFileSync(join(directory, conformanceFilename));
+  const report = JSON.parse(bytes);
+  assert.equal(report.schemaVersion, 1, 'conformance report schema');
+  assert.equal(report.profile, 1, 'conformance report profile');
+  assert.equal(report.commit, run.commit, 'conformance report source commit');
+  assert.equal(report.workingTreeClean, true, 'conformance report checkout was dirty');
+  const manifest = readFileSync(profile1Corpus);
+  const corpusSha256 = createHash('sha256').update(manifest).digest('hex');
+  assert.equal(report.corpusSha256, corpusSha256, 'conformance report corpus SHA-256');
+  const expectedCases = JSON.parse(manifest).cases.length;
+  assert.equal(report.platform, 'darwin', 'conformance report platform');
+  assert.equal(report.arch, 'arm64', 'conformance report architecture');
+  assert.match(report.osRelease ?? '', /^25\.\d+\.\d+$/, 'conformance report macOS 26 release');
+  assert.deepEqual(Object.keys(report.results ?? {}).sort(), Object.keys(conformanceRuntimes).sort(),
+    'required Rust, Node.js and Swift conformance results');
+  const results = {};
+  for (const [implementation, runtime] of Object.entries(conformanceRuntimes)) {
+    const result = report.results[implementation];
+    assert.equal(result?.result, 'success', `required conformance success: ${implementation}`);
+    assert.equal(result.cases, expectedCases, `conformance case count: ${implementation}`);
+    assert.match(result.runtime ?? '', runtime, `conformance runtime: ${implementation}`);
+    results[implementation] = { runtime: result.runtime, cases: result.cases, result: result.result };
+  }
+  return { bytes, metadata: {
+    schemaVersion: report.schemaVersion, profile: report.profile, commit: report.commit, corpusSha256,
+    workingTreeClean: report.workingTreeClean, platform: report.platform, arch: report.arch,
+    osRelease: report.osRelease, results,
+    filename: conformanceFilename,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    artifactId,
+    artifactUrl: `${run.runUrl}/artifacts/${artifactId}`,
+    attemptUrl: `${run.runUrl}/attempts/${attempt}`,
+  } };
+}
+
+export function assemble(directory, androidDirectory, windowsDirectory, conformanceDirectory, run, jobs) {
   const checks = {};
   for (const name of ['packages', 'macos', 'ios', 'linux-webview', 'windows-webview', 'postgres-inbox', 'android', 'windows-sdk']) {
     assert.equal(jobs[name]?.result, 'success', 'required CI job: ' + name);
@@ -112,17 +165,23 @@ export function assemble(directory, androidDirectory, windowsDirectory, run, job
     attemptUrl: `${run.runUrl}/attempts/${windows.attempt}`,
     consumer: { attemptUrl: `${run.runUrl}/attempts/${consumer.attempt}`, tests }
   };
-  return { schemaVersion: 1, package: pkg.name, version: pkg.version, ...run, checks, archives, android, windowsSdk };
+  ids.add(sdkId);
+  const conformance = checkConformance(conformanceDirectory, run, jobs.macos, ids);
+  const report = { schemaVersion: 1, package: pkg.name, version: pkg.version, ...run, checks, archives, android,
+    windowsSdk, conformance: conformance.metadata };
+  return { report, conformanceBytes: conformance.bytes };
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const [directory, androidDirectory, windowsDirectory, output] = process.argv.slice(2);
-  if (process.argv.length !== 6) {
-    throw new Error('Usage: node candidate.mjs RECEIPTS ANDROID_ARTIFACT_DIR WINDOWS_ARTIFACT_DIR OUTPUT_DIR');
+  const [directory, androidDirectory, windowsDirectory, conformanceDirectory, output] = process.argv.slice(2);
+  if (process.argv.length !== 7) {
+    throw new Error('Usage: node candidate.mjs RECEIPTS ANDROID_ARTIFACT_DIR WINDOWS_ARTIFACT_DIR CONFORMANCE_DIR OUTPUT_DIR');
   }
-  const report = assemble(directory, androidDirectory, windowsDirectory, context(), JSON.parse(process.env.PQC_JOB_RESULTS));
-  mkdirSync(output, { recursive: true });
+  const { report, conformanceBytes } = assemble(directory, androidDirectory, windowsDirectory, conformanceDirectory,
+    context(), JSON.parse(process.env.PQC_JOB_RESULTS));
+  mkdirSync(output);
   writeFileSync(join(output, 'verification.json'), json(report));
+  writeFileSync(join(output, conformanceFilename), conformanceBytes);
   const packages = [...report.archives, report.android, report.windowsSdk];
   writeFileSync(join(output, 'SHA256SUMS'), packages.map(a => a.sha256 + '  ' + a.filename + '\n').join(''));
 }

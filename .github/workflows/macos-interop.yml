@@ -23,6 +23,13 @@ on:
     - cron: '23 3 * * 1'
   workflow_dispatch:
   workflow_call:
+    outputs:
+      conformance-artifact-id:
+        description: Uploaded Profile 1 conformance report artifact ID
+        value: ${{ jobs.interop.outputs.conformance-artifact-id }}
+      conformance-attempt:
+        description: Run attempt that produced the conformance report
+        value: ${{ jobs.interop.outputs.conformance-attempt }}
 
 permissions:
   contents: read
@@ -31,6 +38,9 @@ jobs:
   interop:
     runs-on: macos-26
     timeout-minutes: 45
+    outputs:
+      conformance-artifact-id: ${{ steps.conformance-upload.outputs.artifact-id }}
+      conformance-attempt: ${{ steps.conformance.outputs.attempt }}
     env:
       RUSTUP_TOOLCHAIN: '1.99.1'
     steps:
@@ -82,8 +92,12 @@ jobs:
       - name: Test Swift X-Wing vectors and exchange with Node
         run: node tests/interop.mjs
       - name: Run shared Profile 1 conformance cases
-        run: node tests/profile1-conformance.mjs > "$RUNNER_TEMP/pqc-profile1.json"
+        id: conformance
+        run: |
+          node tests/profile1-conformance.mjs > "$RUNNER_TEMP/pqc-profile1.json"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Publish Profile 1 conformance results
+        id: conformance-upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pqc-profile1-conformance-${{ github.run_attempt }}
